@@ -25,6 +25,8 @@ pub struct Screen {
     pub window: String,
     pub items: Vec<Element>,
     pub text: Vec<String>,
+    /// A web page can be read here. A browser without one keeps its pages to itself.
+    pub page: bool,
 }
 
 /// How a press ended.
@@ -142,6 +144,45 @@ pub async fn changed_from(old: &Screen, max: Duration) {
     }
 }
 
+/// Follow which window is in front, from now on. Apps only keep their "active" flag right while someone
+/// listens (Chromium leaves it on for good otherwise), and a wrong answer would press things in a
+/// window behind the one you see. So start this before anything else, and trust only what is announced.
+pub async fn watch() -> Result<()> {
+    imp::watch().await
+}
+
+/// Listening, but no window has announced itself yet: nothing changed focus since the start.
+pub fn front_unknown() -> bool {
+    imp::front_unknown()
+}
+
+/// Whether window focus is being followed (`watch` worked).
+pub fn following() -> bool {
+    imp::following()
+}
+
+/// The window in front as (its id, its app's name), while following. None for Paraglide's own.
+pub fn front() -> Option<(String, String)> {
+    imp::front()
+}
+
+/// Is an app with this name running?
+pub async fn running(app: &str) -> bool {
+    imp::running(app).await
+}
+
+/// Is GNOME's overview open? None: this desktop has none.
+pub async fn overview() -> Option<bool> {
+    imp::overview().await
+}
+
+/// "gnome-text-editor" and "Text Editor", "Brave Browser" and "brave": the same app.
+pub fn same_app(a: &str, b: &str) -> bool {
+    let squash = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let (a, b) = (squash(a), squash(b));
+    a.len().min(b.len()) >= 3 && (a.contains(&b) || b.contains(&a))
+}
+
 /// Find an element again right before using it, waiting up to `wait` for it to show up.
 pub async fn find(role: &str, name: &str, nth: usize, wait: Duration) -> Result<Element> {
     let t = Instant::now();
@@ -205,7 +246,8 @@ mod imp {
     use anyhow::{bail, Context, Result};
     use futures_util::future::{join_all, BoxFuture};
     use serde::de::DeserializeOwned;
-    use zbus::zvariant::{OwnedObjectPath, OwnedValue, Type};
+    use zbus::zvariant::Type;
+    use zbus::{OwnedObjectPath, OwnedVariant as OwnedValue};
     use zbus::Connection;
 
     use super::{Element, Pressed, Screen};
@@ -235,6 +277,96 @@ mod imp {
         let c = zbus::connection::Builder::address(address.as_str()).build().await.context("accessibility bus")?;
         *b = Some(c.clone());
         Ok(c)
+    }
+
+    /// From the announcements: the window in front (None: one that says nothing), and the last that
+    /// wasn't Paraglide's own.
+    #[derive(Default)]
+    struct Front {
+        now: Option<Handle>,
+        app: String,
+        ours: bool,
+        other: Option<Handle>,
+    }
+    static FRONT: std::sync::Mutex<Option<Front>> = std::sync::Mutex::new(None);
+
+    pub fn front_unknown() -> bool {
+        FRONT.lock().unwrap().as_ref().is_some_and(|f| f.other.is_none())
+    }
+
+    pub fn following() -> bool {
+        FRONT.lock().unwrap().is_some()
+    }
+
+    pub fn front() -> Option<(String, String)> {
+        let f = FRONT.lock().unwrap();
+        let f = f.as_ref().filter(|f| !f.ours)?;
+        f.now.as_ref().map(|w| (format!("{}{}", w.0, w.1.as_str()), f.app.clone()))
+    }
+
+    pub async fn overview() -> Option<bool> {
+        static SESSION: tokio::sync::OnceCell<Connection> = tokio::sync::OnceCell::const_new();
+        let c = SESSION.get_or_try_init(Connection::session).await.ok()?;
+        let shell: Handle = ("org.gnome.Shell".into(), OwnedObjectPath::try_from("/org/gnome/Shell").ok()?);
+        let v: OwnedValue = call(c, &shell, "org.freedesktop.DBus.Properties", "Get", &("org.gnome.Shell", "OverviewActive")).await.ok()?;
+        bool::try_from(v).ok()
+    }
+
+    pub async fn running(app: &str) -> bool {
+        let Ok(c) = bus().await else { return false };
+        let Ok(path) = OwnedObjectPath::try_from("/org/a11y/atspi/accessible/root") else { return false };
+        let c = &c;
+        let names = join_all(children(c, &("org.a11y.atspi.Registry".into(), path)).await.into_iter().map(|a| async move {
+            // An app that hangs is left out; one without windows has nothing to bring forward.
+            let look = async { if children(c, &a).await.is_empty() { String::new() } else { name(c, &a).await } };
+            tokio::time::timeout(std::time::Duration::from_millis(300), look).await.unwrap_or_default()
+        }))
+        .await;
+        names.iter().any(|n| super::same_app(n, app))
+    }
+
+    pub async fn watch() -> Result<()> {
+        use futures_util::StreamExt;
+        let c = bus().await?;
+        let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface("org.a11y.atspi.Event.Window").build()?;
+        let mut events = zbus::MessageStream::for_match_rule(rule, &c, std::num::NonZero::new(256)).await?;
+        for e in ["window:activate", "window:deactivate"] {
+            c.call_method(Some("org.a11y.atspi.Registry"), "/org/a11y/atspi/registry", Some("org.a11y.atspi.Registry"), "RegisterEvent", &(e,)).await?;
+        }
+        *FRONT.lock().unwrap() = Some(Front::default());
+        tokio::spawn(async move {
+            while let Some(m) = events.next().await {
+                let Ok(m) = m else { continue };
+                let h = m.header();
+                let (Some(from), Some(path), Some(what)) = (h.sender(), h.path(), h.member()) else { continue };
+                let w: Handle = (from.to_string(), path.to_owned().into());
+                match what.as_str() {
+                    "Activate" => {
+                        let app: Handle = (w.0.clone(), OwnedObjectPath::try_from("/org/a11y/atspi/accessible/root").expect("a path"));
+                        let n = tokio::time::timeout(std::time::Duration::from_millis(300), name(&c, &app)).await.unwrap_or_default().to_lowercase();
+                        if n == "gnome-shell" {
+                            continue;
+                        }
+                        let mut f = FRONT.lock().unwrap();
+                        let f = f.get_or_insert_default();
+                        f.ours = n.contains("paraglide");
+                        if !f.ours {
+                            f.other = Some(w.clone());
+                        }
+                        (f.now, f.app) = (Some(w), n);
+                    }
+                    "Deactivate" => {
+                        let mut f = FRONT.lock().unwrap();
+                        let f = f.get_or_insert_default();
+                        if f.now.as_ref() == Some(&w) {
+                            (f.now, f.ours) = (None, false);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+        Ok(())
     }
 
     async fn call<R, B>(c: &Connection, h: &Handle, iface: &str, method: &str, body: &B) -> Result<R>
@@ -287,6 +419,7 @@ mod imp {
     }
 
     enum Found {
+        Page,
         Item(Element),
         Text(String),
     }
@@ -307,6 +440,9 @@ mod imp {
             let raw = raw.unwrap_or_default();
             let mut out = Vec::new();
             let mut inside: Vec<Found> = join_all(kids.into_iter().take(400).map(|k| walk(c, k, left, hidden || raw == "combo box"))).await.into_iter().flatten().collect();
+            if raw == "document web" {
+                out.push(Found::Page);
+            }
             match role(&raw) {
                 Some(role) => {
                     let mut notes = Vec::new();
@@ -331,7 +467,7 @@ mod imp {
                         name
                     };
                     if role != "item" {
-                        inside.retain(|f| matches!(f, Found::Item(_)));
+                        inside.retain(|f| !matches!(f, Found::Text(_)));
                     } else {
                         inside.retain(|f| !matches!(f, Found::Text(t) if label.contains(t.as_str())));
                     }
@@ -353,8 +489,34 @@ mod imp {
 
     pub async fn snapshot() -> Result<Screen> {
         let c = bus().await?;
-        let root: Handle = ("org.a11y.atspi.Registry".into(), OwnedObjectPath::try_from("/org/a11y/atspi/accessible/root")?);
+        // With Paraglide's own window up, what you mean is the one behind it.
+        let told = FRONT.lock().unwrap().as_ref().map(|f| if f.ours { f.other.clone() } else { f.now.clone() });
+        let w = match told {
+            Some(Some(w)) => w,
+            Some(None) => return Ok(Screen::default()),
+            None => match active_flag(&c).await? {
+                Some(w) => w,
+                None => return Ok(Screen::default()),
+            },
+        };
         let c = &c;
+        let left = AtomicUsize::new(MAX_NODES);
+        let mut s = Screen { window: name(c, &w).await, ..Default::default() };
+        for f in walk(c, w, &left, false).await {
+            match f {
+                Found::Page => s.page = true,
+                Found::Item(e) => s.items.push(e),
+                Found::Text(t) if s.text.last() != Some(&t) => s.text.push(t),
+                Found::Text(_) => {}
+            }
+        }
+        Ok(s)
+    }
+
+    /// Without `watch` (the `elements` command): the window whose flag says it is active. Any other
+    /// app's flag beats a browser's, which can be left over.
+    async fn active_flag(c: &Connection) -> Result<Option<Handle>> {
+        let root: Handle = ("org.a11y.atspi.Registry".into(), OwnedObjectPath::try_from("/org/a11y/atspi/accessible/root")?);
         // Every app is asked at once, and one that hangs is left out.
         let windows = join_all(children(c, &root).await.into_iter().map(|app| async move {
             let look = async {
@@ -364,7 +526,7 @@ mod imp {
                 }
                 for w in children(c, &app).await {
                     if has(c, &w, ACTIVE).await {
-                        return Some(w);
+                        return Some((["brave", "chrom", "edge", "vivaldi"].iter().any(|b| n.contains(b)), w));
                     }
                 }
                 None
@@ -372,17 +534,9 @@ mod imp {
             tokio::time::timeout(std::time::Duration::from_millis(400), look).await.ok().flatten()
         }))
         .await;
-        let Some(w) = windows.into_iter().flatten().next() else { return Ok(Screen::default()) };
-        let left = AtomicUsize::new(MAX_NODES);
-        let mut s = Screen { window: name(c, &w).await, ..Default::default() };
-        for f in walk(c, w, &left, false).await {
-            match f {
-                Found::Item(e) => s.items.push(e),
-                Found::Text(t) if s.text.last() != Some(&t) => s.text.push(t),
-                Found::Text(_) => {}
-            }
-        }
-        Ok(s)
+        let mut windows: Vec<(bool, Handle)> = windows.into_iter().flatten().collect();
+        windows.sort_by_key(|(browser, _)| *browser);
+        Ok(windows.into_iter().next().map(|(_, w)| w))
     }
 
     /// Actions that mean "use it". GTK also lists every menu command an element could run ("page.print").
@@ -430,6 +584,24 @@ mod imp {
 mod imp {
     use super::{Pressed, Screen};
     pub type Handle = ();
+    pub async fn watch() -> anyhow::Result<()> {
+        Ok(())
+    }
+    pub fn front_unknown() -> bool {
+        false
+    }
+    pub fn following() -> bool {
+        false
+    }
+    pub fn front() -> Option<(String, String)> {
+        None
+    }
+    pub async fn overview() -> Option<bool> {
+        None
+    }
+    pub async fn running(_: &str) -> bool {
+        false
+    }
     pub async fn snapshot() -> anyhow::Result<Screen> {
         Ok(Screen::default())
     }

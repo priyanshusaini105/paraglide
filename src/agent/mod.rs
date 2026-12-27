@@ -162,6 +162,10 @@ struct Ctx<'a> {
     /// Typed lines taken in while something ran (their ids), and whether one changed the running request.
     typed: u64,
     changed: bool,
+    /// `find_front` had its one go.
+    nudged: bool,
+    /// The tip about reading pages by name was given.
+    tipped: bool,
     /// The running request came from another program (MCP).
     remote: bool,
     /// The last request the screen agent finished and its steps: what "save this" saves.
@@ -185,7 +189,9 @@ const MESSAGING: &[&str] = &["chat", "message", "send", "reply", "email", "mail"
 /// In a request to message someone, Enter or clicking Send sends it: ask first.
 fn sends_message(request: &str, cmd: &Cmd) -> bool {
     let req = crate::agent::memory::words(request);
-    let about = req.iter().any(|w| MESSAGING.contains(&w.as_str()));
+    // "Text" as in Text Editor or a text field isn't a message.
+    let thing = |i: usize| req[i] == "text" && req.get(i + 1).is_some_and(|n| ["editor", "file", "files", "field", "box", "document"].contains(&n.as_str()));
+    let about = (0..req.len()).any(|i| MESSAGING.contains(&req[i].as_str()) && !thing(i));
     let sends = match cmd {
         Cmd::Press(k) => k.to_lowercase().contains("enter"),
         Cmd::Click { label, .. } | Cmd::Tap { name: label, .. } => label.to_lowercase().contains("send"),
@@ -395,10 +401,30 @@ impl Ctx<'_> {
         self.d.in_corner() || (self.live && self.d.user_took_over())
     }
 
+    /// No window has announced itself since the start: let go of the focus and take it back (the
+    /// overview, open and closed), so the one in front does. Once.
+    async fn find_front(&mut self) {
+        if !self.live || self.nudged || WINDOW_UP.load(Ordering::Relaxed) || !elements::front_unknown() {
+            return;
+        }
+        self.nudged = true;
+        for _ in 0..2 {
+            if let Some(k) = keysyms("super") {
+                let _ = self.d.press(&k).await;
+            }
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+    }
+
     async fn make_room(&self) {
         if self.live && WINDOW_UP.swap(false, Ordering::Relaxed) {
             ui_send(json!({"event": "__hide"}));
             tokio::time::sleep(Duration::from_millis(300)).await;
+            // The window behind it gets the focus and says so.
+            let t = Instant::now();
+            while elements::following() && elements::front().is_none() && t.elapsed() < Duration::from_millis(600) {
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
         }
     }
 
@@ -429,6 +455,10 @@ impl Ctx<'_> {
                     }),
                 };
                 confirmed = json!(ok);
+                // The bar took clicks while it asked. It must let go before the step clicks, or it gets that click.
+                ui_send(json!({"event": "answered"}));
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                self.d.arm(); // the mouse moved to answer, not to take over
             } else {
                 println!("    dry-run: would ask before doing it");
             }
@@ -454,6 +484,51 @@ impl Ctx<'_> {
         result
     }
 
+    /// Start an app, or bring it to the front when it is running: GNOME leaves a running app's window
+    /// behind the one in use ("... is ready"), so switch to it the way a person does, by its name in the overview.
+    async fn open_app(&self, id: &str, what: &str) -> Result<()> {
+        let target = Target::App(id.to_string());
+        let overview = elements::overview().await;
+        if !elements::following() || overview.is_none() {
+            return launch(&target);
+        }
+        let name = instant::apps().iter().find(|(i, _)| i == id).map_or(what, |(_, n)| n);
+        let before = elements::front();
+        let old = elements::snapshot().await.unwrap_or_default();
+        let is_it = |f: &Option<(String, String)>| f.as_ref().is_some_and(|(_, app)| elements::same_app(app, name));
+        if is_it(&before) {
+            return launch(&target);
+        }
+        if !elements::running(name).await {
+            launch(&target)?;
+            if new_front(&before, Duration::from_secs(4)).await {
+                elements::changed_from(&old, Duration::from_millis(1200)).await;
+                return Ok(());
+            }
+        }
+        if overview != Some(true) {
+            self.d.press(&keysyms("super").context("super")?).await?;
+        }
+        // Never type the name into anything but the overview.
+        let t = Instant::now();
+        while elements::overview().await != Some(true) {
+            if t.elapsed() > Duration::from_secs(1) {
+                bail!("{name} is open but could not be brought to the front");
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        self.d.type_text(name).await?;
+        tokio::time::sleep(Duration::from_millis(600)).await; // the search results
+        self.d.press(&keysyms("enter").context("enter")?).await?;
+        if !new_front(&None, Duration::from_secs(3)).await {
+            let _ = self.d.press(&keysyms("escape").context("escape")?).await;
+            bail!("{name} did not come to the front");
+        }
+        elements::changed_from(&old, Duration::from_millis(1200)).await;
+        Ok(())
+    }
+
     async fn execute(&self, cmd: &Cmd, coords: Coords, size: (u32, u32)) -> Result<()> {
         let d = self.d;
         match cmd {
@@ -461,6 +536,7 @@ impl Ctx<'_> {
                 let (px, py) = screen_point(d, coords, size, (*x, *y));
                 glide_to(px, py, label, true).await;
                 d.click(px, py, *how).await?;
+                tokio::time::sleep(Duration::from_millis(120)).await; // the focus moves before anything is typed
             }
             Cmd::Drag { from, to } => {
                 let (from, to) = (screen_point(d, coords, size, *from), screen_point(d, coords, size, *to));
@@ -470,7 +546,7 @@ impl Ctx<'_> {
             Cmd::Wait(ms) => tokio::time::sleep(Duration::from_millis(*ms)).await,
             Cmd::Point { x, y, label } => {
                 let (px, py) = screen_point(d, coords, size, (*x, *y));
-                glide_to(px, py, label, false).await;
+                ui_send(json!({"event": "__ink", "x": px, "y": py, "text": label}));
             }
             Cmd::Tap { role, name, nth } => {
                 let e = elements::find(role, name, *nth, APPEAR).await?;
@@ -496,11 +572,18 @@ impl Ctx<'_> {
                 }
             }
             Cmd::TapN(n) | Cmd::FillN(n, _) => bail!("there is no element {n}"),
-            Cmd::Type(t) => d.type_text(t).await?,
+            Cmd::Type(t) => {
+                d.type_text(t).await?;
+                // Keys land after the call: the next click must not take the focus from them.
+                tokio::time::sleep(Duration::from_millis(120 + 3 * t.chars().count().min(200) as u64)).await;
+            }
             Cmd::Press(k) => d.press(&keysyms(k).with_context(|| format!("unknown key {k}"))?).await?,
             Cmd::Scroll(n) => d.scroll(*n).await?,
             Cmd::Open(what) => {
-                launch(&open_target(what).with_context(|| format!("no app or website called {what:?}"))?)?;
+                match open_target(what).with_context(|| format!("no app or website called {what:?}"))? {
+                    Target::App(id) => self.open_app(&id, what).await?,
+                    url => launch(&url)?,
+                }
             }
             Cmd::Search(q) => launch(&Target::Url(google_url(q)))?,
             Cmd::Done(_) | Cmd::Look(_) | Cmd::Show(_) | Cmd::Note(_) | Cmd::Plan(_) | Cmd::See => {}
@@ -509,8 +592,31 @@ impl Ctx<'_> {
     }
 }
 
+/// Wait until another window than `before` is in front.
+async fn new_front(before: &Option<(String, String)>, max: Duration) -> bool {
+    let t = Instant::now();
+    while t.elapsed() < max {
+        let now = elements::front();
+        if now.is_some() && now != *before {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    false
+}
+
 fn ms(d: Duration) -> String {
     format!("{} ms", d.as_millis())
+}
+
+/// Enough named elements to work without a picture.
+fn by_name(s: &Screen) -> bool {
+    !hides_its_pages(s) && (s.rich() || s.items.len() >= 5)
+}
+
+/// A Chromium browser started without accessibility: its buttons show, its page doesn't.
+fn hides_its_pages(s: &Screen) -> bool {
+    cfg!(target_os = "linux") && !s.page && ["Brave", "Google Chrome", "Chromium", "Microsoft Edge", "Vivaldi"].iter().any(|b| s.window.ends_with(b))
 }
 
 /// Did this step press or fill something, so that the screen has changed since the model saw it?
@@ -538,15 +644,20 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, mut h
         let (jpeg, w, h) = screenshot(cx.d)?;
         let screen = if cx.guide { Screen::default() } else { elements::snapshot().await.unwrap_or_default() };
         let listed = !screen.items.is_empty();
-        let picture = cx.guide || want_picture || !screen.rich();
+        let picture = cx.guide || want_picture || !by_name(&screen);
         want_picture = false;
+        if picture && !cx.guide && !cx.tipped && hides_its_pages(&screen) {
+            cx.tipped = true;
+            println!("  tip: {} doesn't let Paraglide read its pages, so it works from pictures (slower). See: paraglide doctor", screen.window);
+            cx.log.event(cx.req, "tip", json!({"window": screen.window}));
+        }
         let at = history.len();
         let shot = cx.log.save(format!("{:03}-turn{turn}.jpg", cx.req), &jpeg);
         let done_so_far = if history.is_empty() { String::new() } else { format!("\nAlready done:\n{}", history.join("\n")) };
         cx.turns = turn as u32;
-        let earlier = cx.context().map_or(String::new(), |c| format!("\nTheir earlier requests (oldest first), for what this one leaves out:\n{c}"));
+        let (earlier, again) = earlier_for(&cx.recent, if cx.request.is_empty() { said } else { &cx.request });
         let words = if cx.request.is_empty() || cx.request == said { String::new() } else { format!("\n(understood as: {said})") };
-        let user = format!("Request: {}{words}{earlier}{done_so_far}{}", if words.is_empty() { said } else { &cx.request }, cx.memory.hints(said)) + &if listed { format!("\n\n{}", screen.listing_after(&history)) } else { String::new() };
+        let user = format!("Request: {}{words}{again}{earlier}{done_so_far}{}", if words.is_empty() { said } else { &cx.request }, cx.memory.hints(said)) + &if listed { format!("\n\n{}", screen.listing_after(&history)) } else { String::new() };
         let user = if plan.is_empty() { user } else { format!("{user}\n\nYour plan: {plan}") };
         let spec = if picture && main.label() == PLANNER { Spec::parse(SEER)? } else { main.clone() };
         let (tx, mut rx) = unbounded_channel();
@@ -727,7 +838,7 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, mut h
         }
         let press = this_turn.iter().any(|s| pressed(s));
         last_turn = this_turn;
-        if let Some(why) = cx.settle(client, Duration::from_millis(150), Duration::from_millis(180), Duration::from_secs(3)).await {
+        if let Some(why) = cx.settle(client, Duration::from_millis(if picture { 400 } else { 150 }), Duration::from_millis(if picture { 300 } else { 180 }), Duration::from_secs(3)).await {
             if let Some(t) = cx.take_change() {
                 history.push(change(t));
                 tried.clear();
@@ -804,6 +915,10 @@ pub async fn agent_replay(args: &[String]) -> Result<()> {
 }
 
 pub async fn run(args: &[String]) -> Result<()> {
+    if let Err(e) = elements::watch().await {
+        println!("can't follow which window is in front, so the agent works from pictures: {e:#}");
+    }
+    let _ = crate::app::bridge::WATCHING.set(());
     let mut live = false;
     let mut planner = PLANNER.to_string();
     let mut whisper = "small".to_string();
@@ -925,6 +1040,8 @@ pub async fn run(args: &[String]) -> Result<()> {
         typed: 0,
         changed: false,
         remote: false,
+        tipped: false,
+        nudged: false,
         allow_all: false,
     };
     // While you talk, the newest transcript is understood in the background (one call at a time),
@@ -1155,7 +1272,7 @@ async fn run_cmds(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, cmds: Vec<(Cmd
                 return (false, (why, String::new()));
             }
         } else if i + 1 < n {
-            let slow = matches!(cmd, Cmd::Open(_) | Cmd::Search(_)) || matches!(&cmd, Cmd::Press(k) if k.contains("enter"));
+            let slow = matches!(&cmd, Cmd::Open(w) if !elements::following() || matches!(open_target(w), Some(Target::Url(_)))) || matches!(cmd, Cmd::Search(_)) || matches!(&cmd, Cmd::Press(k) if k.contains("enter"));
             if cx.pause(client, Duration::from_millis(if slow { 1500 } else { 150 })).await {
                 println!("  stopped: you said stop or corrected it");
                 return (false, ("interrupted", String::new()));
@@ -1163,6 +1280,16 @@ async fn run_cmds(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, cmds: Vec<(Cmd
         }
     }
     (false, ("done", String::new()))
+}
+
+/// The earlier requests as the planner sees them. The same request before this one is left out: a
+/// "done" next to it made the model answer "already done" when it was asked to do it again.
+fn earlier_for(recent: &VecDeque<String>, said: &str) -> (String, &'static str) {
+    let same = |r: &str| r.trim_start_matches('"').split_once("\": ").is_some_and(|(q, _)| same_text(q, said));
+    let rest: Vec<String> = recent.iter().filter(|r| !same(r)).map(|r| format!("- {r}")).collect();
+    let again = if rest.len() < recent.len() { "\nThey asked this before and want it done again now, from what is in front of them. Old results elsewhere don't count." } else { "" };
+    let earlier = if rest.is_empty() { String::new() } else { format!("\nTheir earlier requests (oldest first), only for what this one leaves out:\n{}", rest.join("\n")) };
+    (earlier, again)
 }
 
 /// Same words, ignoring case and punctuation.
@@ -1207,6 +1334,7 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
         return json!({"how": "kill_switch", "summary": "The mouse is in a screen corner, which stops Paraglide. Move it away first."});
     }
     cx.d.arm();
+    cx.find_front().await;
     let quick = instant(said, cx.last_scroll.filter(|(_, at)| at.elapsed() < Duration::from_secs(15)).map(|(n, _)| n));
     let routine = routines::find(said);
     let by_routine = routine.as_ref().map(|(r, values)| r.steps_with(values));
@@ -1438,6 +1566,8 @@ mod tests {
         assert!(is_risky(&Cmd::Click { x: 0.0, y: 0.0, label: "Send".into(), how: ClickKind::Left }, false));
         assert!(is_risky(&Cmd::Press("shift+delete".into()), false));
         assert!(sends_message("Chat with Sam", &Cmd::Press("enter".into())));
+        assert!(!sends_message("Open Text Editor and write a poem", &Cmd::Press("enter".into())));
+        assert!(sends_message("text Sam from the text editor", &Cmd::Press("enter".into())));
         assert!(!sends_message("go to google.com", &Cmd::Press("enter".into())));
         assert!(is_risky(&Cmd::Scroll(1), true));
         assert!(!is_risky(&Cmd::Click { x: 0.0, y: 0.0, label: "Search".into(), how: ClickKind::Left }, false));
@@ -1445,5 +1575,29 @@ mod tests {
         assert_eq!(parse_line("drag 1 2 300 400"), Some((Cmd::Drag { from: (1.0, 2.0), to: (300.0, 400.0) }, false)));
         assert_eq!(parse_line("wait 300ms"), Some((Cmd::Wait(300), false)));
         assert_eq!(parse_line(&step_line(&Cmd::Click { x: 5.0, y: 6.0, label: "File".into(), how: ClickKind::Right })).map(|c| c.0), Some(Cmd::Click { x: 5.0, y: 6.0, label: "File".into(), how: ClickKind::Right }));
+    }
+
+    #[test]
+    fn hidden_pages_and_same_apps() {
+        let mut s = Screen { window: "Shop - Brave".into(), ..Default::default() };
+        assert!(cfg!(windows) || hides_its_pages(&s));
+        s.page = true; // a short page is still a page
+        assert!(!hides_its_pages(&s));
+        assert!(elements::same_app("gnome-text-editor", "Text Editor") && elements::same_app("Brave Browser", "brave"));
+        assert!(!elements::same_app("gnome-calculator", "Text Editor") && !elements::same_app("", "Files"));
+    }
+
+    #[test]
+    fn asking_again_does_it_again() {
+        let recent = VecDeque::from(["\"sign up Dana\": done (Signed up)".to_string(), "\"open the shop\": done".to_string()]);
+        let (earlier, again) = earlier_for(&recent, "Sign up Dana.");
+        assert!(!earlier.contains("Dana") && earlier.contains("shop") && !again.is_empty());
+        assert!(earlier_for(&recent, "sign up Sam").1.is_empty());
+    }
+
+    #[test]
+    fn pointing_is_never_replayed() {
+        assert!(matches!(parse_line("point 10 20 \"The cheapest\""), Some((Cmd::Point { .. }, false))));
+        assert!(by_position("point 10 20 \"The cheapest\""));
     }
 }

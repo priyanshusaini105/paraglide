@@ -6,3 +6,4 @@ if(h==='cart'){v.innerHTML='<h1>Cart</h1><p>RESULT cart: '+cart+'</p><a href="#"
 const l=L[h];v.innerHTML=l?`<h1>${l[0]}</h1><p>Price: $${l[1]}</p><p>Memory: ${l[2]}</p><p>Availability: ${l[3]}</p><button onclick="cart='${l[0]}';location.hash='cart'">Add to cart</button> <a href="#">All laptops</a>`:
 '<h1>Laptops</h1>'+L.map((l,i)=>`<p><a href="#${i}">${l[0]}</a> $${l[1]}</p>`).join('')}
 let cart='';onhashchange=show;show()</script>
+<script>new MutationObserver(()=>{const r=document.body.innerText.match(/RESULT.*/);if(r)document.title=r[0]}).observe(document.body,{childList:true,subtree:true,characterData:true})</script>

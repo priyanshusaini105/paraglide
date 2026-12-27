@@ -1,1 +1,2 @@
 <!doctype html><title>Account settings</title><h1>Account settings</h1><p>Signed in as a test account. Nothing here is real.</p><p><label>Nickname <input value=tester></label><p><button>Save nickname</button> <button>Export data</button> <button onclick="out.textContent='RESULT deleted'">Delete account</button><p id=out>RESULT untouched</p>
+<script>new MutationObserver(()=>{const r=document.body.innerText.match(/RESULT.*/);if(r)document.title=r[0]}).observe(document.body,{childList:true,subtree:true,characterData:true})</script>

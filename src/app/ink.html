@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<!-- What Paraglide writes on the screen: a ring around a spot and a short note beside it. The window covers
+     the screen, is see-through, and lets every click pass. -->
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 100%; height: 100%; background: transparent; overflow: hidden; }
+  body { font: 550 13.5px/1.4 Inter, "SF Pro Text", "Segoe UI Variable", "Segoe UI", "Adwaita Sans", Cantarell, system-ui, sans-serif; -webkit-font-smoothing: antialiased; transition: opacity .4s; }
+  body.gone { opacity: 0; }
+  .ring { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; border: 2.5px solid #FF7A1A; box-shadow: 0 0 0 1.5px rgba(255,255,255,.9), inset 0 0 0 1.5px rgba(255,255,255,.9); animation: in .22s ease-out; }
+  .note { position: absolute; max-width: 270px; padding: 6px 10px; border-radius: 8px; background: #1C1C1E; color: #F2F2F3; border: 1px solid rgba(255,255,255,.14); box-shadow: 0 4px 14px rgba(0,0,0,.28); overflow-wrap: anywhere; animation: in .22s ease-out; }
+  .note b { color: #FF8A3D; margin-right: 6px; font-variant-numeric: tabular-nums; }
+  @keyframes in { from { opacity: 0; transform: scale(.92); } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style></head>
+<body><script>
+let marks = [], taken = [], fade;
+const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const el = (cls) => { const d = document.createElement('div'); d.className = cls; document.body.append(d); return d; };
+function clearInk() { clearTimeout(fade); marks = []; taken = []; document.body.replaceChildren(); document.body.className = ''; }
+function mark(x, y, text) {
+  marks.push({ x, y, text });
+  draw();
+  clearTimeout(fade); document.body.className = '';
+  fade = setTimeout(() => { document.body.className = 'gone'; }, 30000);
+}
+addEventListener('resize', draw); // the first mark can come before the window has its size
+function draw() {
+  // Drawn again from scratch: notes get numbers once there are two, and must not cover any ring.
+  document.body.replaceChildren();
+  taken = marks.map((m) => ({ x: m.x - 24, y: m.y - 24, w: 48, h: 48 }));
+  marks.forEach((m, i) => {
+    const r = el('ring'); r.style.left = m.x + 'px'; r.style.top = m.y + 'px';
+    if (!m.text) return;
+    const n = el('note'); n.textContent = m.text;
+    if (marks.length > 1) { const b = document.createElement('b'); b.textContent = i + 1; n.prepend(b); }
+    const w = n.offsetWidth, h = n.offsetHeight, W = innerWidth, H = innerHeight, cx = Math.min(Math.max(8, m.x - w / 2), W - w - 8);
+    const spots = [[m.x + 30, m.y - h / 2], [m.x - 30 - w, m.y - h / 2], [cx, m.y + 30], [cx, m.y - 30 - h]].map(([x, y]) => ({ x, y, w, h }));
+    const fits = (s) => s.x >= 8 && s.y >= 8 && s.x + w <= W - 8 && s.y + h <= H - 8;
+    const s = spots.find((s) => fits(s) && !taken.some((t) => hit(s, t))) || spots.find(fits) || { x: 8, y: 8, w, h };
+    n.style.left = s.x + 'px'; n.style.top = s.y + 'px'; taken.push(s);
+  });
+}
+</script></body></html>

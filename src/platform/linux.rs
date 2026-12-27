@@ -138,16 +138,24 @@ impl Desktop {
         near(x, w) && near(y, h) && !ours
     }
 
-    /// A request starts: the pointer's position now counts as ours.
+    /// A request starts or you answered a question: the pointer's position now counts as ours, and for a
+    /// second so does moving on (a hand drifts off the button it clicked). A corner still stops it.
     pub fn arm(&self) {
         if let Some((x, y)) = *self.cursor.lock().unwrap() {
             *self.moved_to.lock().unwrap() = (x as f64, y as f64);
         }
+        *self.moved_at.lock().unwrap() = Instant::now() + Duration::from_secs(1);
     }
 
     /// Did the user move the mouse since we last did? (Wayland lets no app read the keyboard, so
     /// on Linux the mouse is how you take over.)
     pub fn user_took_over(&self) -> bool {
+        if *self.moved_at.lock().unwrap() > Instant::now() {
+            if let Some((x, y)) = *self.cursor.lock().unwrap() {
+                *self.moved_to.lock().unwrap() = (x as f64, y as f64);
+            }
+            return false;
+        }
         if self.moved_at.lock().unwrap().elapsed() < Duration::from_millis(400) {
             return false;
         }

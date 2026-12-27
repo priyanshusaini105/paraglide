@@ -10,8 +10,9 @@ pub(crate) fn guide_prompt(coords: Coords, w: u32, h: u32) -> String {
     };
     format!(
         "You show the user how to do something on their computer. You never click or type: you point, and they do it. \
-You get their question and a screenshot of their screen now. Reply with exactly these two lines and nothing else:\n\
-point X Y \"label\"   (the one element they should use first; label = its visible text or name; {space})\n\
+You get their question and a screenshot of their screen now. Reply with these lines and nothing else:\n\
+point X Y \"note\"    (circles that spot on their screen and writes the note beside it. The element they should use first; \
+then up to 3 more, in order, only for other elements they need that are on screen now. note = what to do there, at most 8 words; {space})\n\
 done \"how to do it\"   (one or two short, plain sentences, starting from the element you point at)\n\
 If what they need isn't on screen, point at where to start (a menu, a settings button, the search box) and say what comes \
 after. Ignore Paraglide's dark bar at the top of the screen and its orange pointer."
@@ -39,10 +40,12 @@ fill N \"text\"        (put text in field N, replacing what it holds)\n"
         format!(
             "click X Y \"label\"   (click the centre of an element; label = its visible text or name; {space})\n\
 double X Y \"label\" | rightclick X Y \"label\"   (double-click; right-click for a context menu)\n\
+point X Y \"note\"    (circle a spot on their screen and write a short note beside it: when they ask where or which one something is, \
+or to mark, circle or explain what is on screen. It presses nothing; up to 5, then done)\n\
 drag X1 Y1 X2 Y2    (press at the first point, release at the second: sliders, moving files or windows)\n"
         )
     } else {
-        "see                 (alone: you need a picture of the screen because the list isn't enough)\n".into()
+        "see                 (alone: you need a picture of the screen because the list isn't enough, or to circle something on their screen)\n".into()
     };
     format!(
         "You control a {os} computer for the user. You get their request, what was already done, \

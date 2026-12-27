@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<!-- The floating bar: what Paraglide hears and does while its window is out of the way. One line; it grows
+     only for a question or a written answer. The window around it is see-through and lets clicks pass,
+     except while it asks. -->
+<style>
+  :root { --bg: #1C1C1E; --line: rgba(255,255,255,.12); --text: #F2F2F3; --dim: #A3A3A8; --accent: #FF8A3D; --ok: #5BC98C; --bad: #F2847C;
+          font: 13.5px/1.45 Inter, "SF Pro Text", "Segoe UI Variable", "Segoe UI", "Adwaita Sans", Cantarell, system-ui, sans-serif; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { background: transparent; overflow: hidden; }
+  body { display: flex; justify-content: center; padding: 8px 12px 20px; color: var(--text); -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; }
+  #bar { max-width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.28); }
+  #bar.wide { width: 100%; }
+  #row { display: flex; align-items: center; gap: 9px; height: 36px; padding: 0 13px 0 11px; }
+  #glyph { flex: none; width: 14px; height: 14px; display: grid; place-items: center; color: var(--dim); }
+  #glyph[hidden] { display: none; }
+  #glyph svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* What you are saying now: keep the newest words in view. */
+  .hearing #text { direction: rtl; text-align: left; } .hearing #text bdi { direction: ltr; }
+  #side { flex: none; margin-left: auto; padding-left: 10px; color: var(--dim); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  #side:empty { display: none; }
+  .hearing #glyph { color: var(--text); } .working #glyph { color: var(--accent); } .done #glyph { color: var(--ok); } .failed #glyph { color: var(--bad); }
+  .hearing #glyph path { animation: talk .9s ease-in-out infinite; transform-origin: center; }
+  .hearing #glyph path:nth-child(2) { animation-delay: -.3s; } .hearing #glyph path:nth-child(3) { animation-delay: -.6s; }
+  .working #glyph svg { animation: turn .8s linear infinite; }
+  @keyframes talk { 50% { transform: scaleY(.35); } }
+  @keyframes turn { to { transform: rotate(360deg); } }
+  #more:empty { display: none; }
+  #more { border-top: 1px solid var(--line); padding: 11px 13px 13px; }
+  .answer { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7; overflow: hidden; font-size: 14.5px; white-space: pre-line; overflow-wrap: anywhere; }
+  h2 { font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  .why { margin-top: 3px; color: var(--dim); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .warn { margin-top: 6px; color: var(--accent); }
+  .acts { display: flex; align-items: center; gap: 8px; margin-top: 13px; }
+  .acts label { display: flex; align-items: center; gap: 6px; color: var(--dim); font-size: 12.5px; } .acts input { accent-color: var(--accent); }
+  button { font: inherit; font-weight: 550; height: 32px; padding: 0 15px; border: 0; border-radius: 7px; color: var(--text); background: rgba(255,255,255,.12); }
+  button:hover { background: rgba(255,255,255,.18); }
+  #skip { margin-left: auto; }
+  #allow { background: var(--text); color: #161617; } #allow:hover { background: #fff; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style></head>
+<body>
+<div id="bar"><div id="row" role="status" aria-live="polite"><span id="glyph" aria-hidden="true"></span><span id="text"></span><span id="side"></span></div><div id="more"></div></div>
+<script>
+%STEPS%
+const $ = (id) => document.getElementById(id), post = (m) => window.ipc.postMessage(JSON.stringify(m)), send = (text) => post({ type: 'send', text });
+const VOICE = '<path d="M5 9v6"/><path d="M12 5v14"/><path d="M19 9v6"/>', ARC = '<path d="M12 3a9 9 0 1 1-9 9"/>', TICK = '<path d="m5 12.5 4.5 4.5L19 7.5"/>', CROSS = '<path d="M7 7l10 10M17 7 7 17"/>';
+const S = { live: false, said: '', saying: '', now: '', work: 0, since: 0, end: null, ask: null, runs: 0 };
+const ENDED = { kill_switch: 'You took over, so I stopped', interrupted: 'Stopped', stopped: 'Stopped', repeating: 'I got stuck and stopped', time_limit: 'That took too long, so I stopped', turn_limit: 'That took too many steps, so I stopped', error: 'That didn’t work' };
+let fade;
+window.pg = {
+  on(e) {
+    const s = (k) => e[k] ?? '';
+    switch (e.event) {
+      case 'mode': case 'session': S.live = !!e.live; break;
+      case 'partial': case 'held': S.saying = s('text'); break;
+      case 'heard': case 'typed': Object.assign(S, { said: s('text'), saying: '', now: '', work: e.req || 1, since: performance.now(), end: null }); S.runs++; break;
+      case 'understood': S.said = s('text') || S.said; break;
+      case 'plan': if (!S.now) S.now = s('text').split(';')[0]; break;
+      case 'changed': S.now = 'Changing course: ' + s('text'); break;
+      case 'ask': S.ask = { line: s('line'), window: s('window'), request: s('request'), remote: !!e.remote, until: e.countdown_s ? Date.now() + e.countdown_s * 1000 : 0 }; break;
+      case 'answered': S.ask = null; break;
+      case 'action': { const t = step(s('line')); S.now = `${t.label} ${t.arg}`; } break;
+      case 'ignored': S.work = 0; S.saying = ''; break;
+      case 'stopped': case 'end': {
+        const how = s('how') || 'stopped', ok = how === 'done' || how === 'dry_run';
+        Object.assign(S, { ask: null, work: 0, saying: '', end: { ok, text: ok ? s('summary') : s('summary') || ENDED[how] || 'I couldn’t finish that', ms: e.total_ms || 0 } });
+        // Up long enough to read, then out of the way.
+        clearTimeout(fade);
+        fade = setTimeout(() => { S.end = null; draw(); }, Math.min(30000, 6000 + 330 * S.end.text.split(/\s+/).length));
+        break;
+      }
+      case 'fatal': S.work = 0; S.end = { ok: false, text: 'Paraglide could not start: ' + s('error'), ms: 0 }; break;
+    }
+    draw();
+  },
+};
+const put = (el, html) => { if (el.dataset.is !== html) { el.innerHTML = html; el.dataset.is = html; } };
+function draw() {
+  let kind = 'idle', icon = VOICE, text = 'Listening', side = S.live ? '' : 'Dry run', more = '';
+  if (S.ask) {
+    const a = S.ask;
+    [kind, icon, text, side] = ['working', '', 'Needs your OK', 'say “yes” or “no”'];
+    more = `<h2>${esc(plain(a.line))}?</h2><div class="why">${a.window ? `In ${esc(a.window)}. ` : ''}For “${esc(a.request)}”</div>${a.remote ? '<div class="warn">Another program on this computer asked for this, not you.</div>' : ''}
+      <div class="acts">${a.remote ? '' : '<label><input type="checkbox" id="always">Don’t ask again this session</label>'}<button id="skip">Skip</button><button id="allow">Allow${a.until ? ' · <span id="cd"></span>' : ''}</button></div>`;
+  } else if (S.saying) [kind, text] = ['hearing', `<bdi>${esc(S.saying)}</bdi>`];
+  else if (S.work) {
+    [kind, icon, text] = ['working', ARC, esc(S.now || S.said)];
+    const t = Math.floor((performance.now() - S.since) / 1000);
+    side = S.runs === 1 && t < 6 ? 'Move the mouse to stop' : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+  } else if (S.end) {
+    [kind, icon] = S.end.ok ? ['done', TICK] : ['failed', CROSS];
+    text = esc(S.said || 'Done'); side = S.end.ms ? (S.end.ms / 1000).toFixed(1) + ' s' : '';
+    if (S.end.text) more = `<div class="answer">${esc(S.end.text)}</div>`;
+  }
+  $('bar').className = kind + (more ? ' wide' : '');
+  $('glyph').hidden = !icon; put($('glyph'), icon ? `<svg viewBox="0 0 24 24">${icon}</svg>` : '');
+  put($('text'), text); put($('side'), side); put($('more'), more);
+  if (S.ask?.until) $('cd').textContent = Math.max(0, Math.ceil((S.ask.until - Date.now()) / 1000)) + ' s';
+}
+document.addEventListener('click', (ev) => {
+  const id = ev.target.closest('button')?.id;
+  if (id === 'allow') send($('always')?.checked ? 'always' : 'y');
+  if (id === 'skip') send('n');
+});
+setInterval(() => { if (S.work || S.ask) draw(); }, 250);
+draw();
+post({ type: 'ready' });
+</script>
+</body></html>

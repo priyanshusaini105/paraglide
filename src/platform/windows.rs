@@ -103,11 +103,13 @@ impl Desktop {
         near(x, w) && near(y, h) && ((mx - x).abs() > 3 || (my - y).abs() > 3)
     }
 
-    /// A request starts: the pointer's position now counts as ours.
+    /// A request starts or you answered a question: the pointer's position now counts as ours, and for a
+    /// second so does moving on (a hand drifts off the button it clicked). A corner still stops it.
     pub fn arm(&self) {
         if let Ok(p) = self.input.lock().unwrap().location() {
             *self.moved_to.lock().unwrap() = p;
         }
+        *self.moved_at.lock().unwrap() = std::time::Instant::now() + Duration::from_secs(1);
         self.esc_twice.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
@@ -115,6 +117,12 @@ impl Desktop {
     pub fn user_took_over(&self) -> bool {
         if self.esc_twice.swap(false, std::sync::atomic::Ordering::Relaxed) {
             return true;
+        }
+        if *self.moved_at.lock().unwrap() > std::time::Instant::now() {
+            if let Ok(p) = self.input.lock().unwrap().location() {
+                *self.moved_to.lock().unwrap() = p;
+            }
+            return false;
         }
         if self.moved_at.lock().unwrap().elapsed() < Duration::from_millis(250) {
             return false;

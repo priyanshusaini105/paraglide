@@ -44,17 +44,23 @@ def main():
             if app.poll() is not None: sys.exit(open(log.name).read())
             time.sleep(.25)
         mcp = subprocess.Popen([EXE, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        asked = [0]
+        def yes():  # these pages are ours: say yes when it asks, and count it
+            while app.poll() is None:
+                if (k := open(log.name).read().count("Do it? Say")) > asked[0]: asked[0] = k; app.stdin.write("y\n"); app.stdin.flush()
+                time.sleep(.2)
+        threading.Thread(target=yes, daemon=True).start()
         rpc(mcp, 0, "initialize", protocolVersion="2025-06-18"); won = n = 0
         for i in range(a.times):
             for name, say, want, *change in ROUTINE if a.routines else TASKS:
                 if a.task and a.task != name: continue
                 subprocess.run([*a.open.split(), f"file://{HERE}/{name}.html"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(2)
                 if change: threading.Timer(2, lambda: (app.stdin.write(change[0] + "\n"), app.stdin.flush())).start()
-                t = time.time(); r = rpc(mcp, 1, "tools/call", name="run_task", arguments={"task": say}); t = time.time() - t
+                t = time.time(); before = asked[0]; r = rpc(mcp, 1, "tools/call", name="run_task", arguments={"task": say}); t = time.time() - t
                 seen = subprocess.run([EXE, "elements"], capture_output=True, text=True).stdout
                 ok = want in seen; won += ok; n += 1
                 o = json.loads(r["content"][0]["text"]) if r["content"][0]["text"].startswith("{") else r
-                print(f"{'PASS' if ok else 'FAIL'} {name + ('*' if change else ''):7} {t:5.1f}s {o.get('route')}/{o.get('how')} steps={len(o.get('steps', []))} {o.get('summary', o)!r}", flush=True)
+                print(f"{'PASS' if ok else 'FAIL'} {name + ('*' if change else ''):7} {t:5.1f}s {o.get('route')}/{o.get('how')} steps={len(o.get('steps', []))}{' asked first' if asked[0] > before else ''} {o.get('summary', o)!r}", flush=True)
         print(f"{won}/{n} {a.planner}")
     finally:
         if mcp: mcp.kill()

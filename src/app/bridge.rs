@@ -16,6 +16,9 @@ pub(crate) static TYPED: std::sync::OnceLock<UnboundedSender<Event>> = std::sync
 /// on the desktop; the window sets this again when it gets focus.
 pub static WINDOW_UP: AtomicBool = AtomicBool::new(false);
 
+/// Set once the agent follows window focus: the app window waits for this before it takes the focus.
+pub static WATCHING: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
 /// "Stop" from a button, a typed word or another program: ends the running request at once.
 pub static STOP: AtomicBool = AtomicBool::new(false);
 

@@ -14,6 +14,18 @@ fn found(tool: &str) -> bool {
     probe.is_ok_and(|o| o.status.success())
 }
 
+/// The Chromium browser that is running, and whether it lets its pages be read by name.
+#[cfg(target_os = "linux")]
+fn browser_reads() -> Option<(String, bool)> {
+    let mine = std::fs::read_dir("/proc").ok()?.flatten().filter_map(|p| {
+        let args = String::from_utf8_lossy(&std::fs::read(p.path().join("cmdline")).ok()?).replace('\0', " ");
+        let exe = args.split(' ').next()?.rsplit('/').next()?.to_string();
+        let known = ["brave", "chrome", "chromium", "msedge", "vivaldi-bin"].contains(&exe.as_str());
+        (known && !args.contains("--type=")).then(|| (exe, args.contains("--force-renderer-accessibility")))
+    });
+    mine.max_by_key(|(_, ok)| !ok)
+}
+
 pub async fn run() -> anyhow::Result<()> {
     let model = std::path::Path::new("models/ggml-small.bin");
     match std::fs::metadata(model) {
@@ -44,6 +56,16 @@ pub async fn run() -> anyhow::Result<()> {
         let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
         let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
         line(session == "wayland" && desktop.contains("GNOME"), "Desktop", &format!("{desktop} on {session} (GNOME on Wayland is what's tested)"));
+        match browser_reads() {
+            Some((b, true)) => line(true, "Browser pages", &format!("{b} lets Paraglide read its pages by name (fast)")),
+            Some((b, false)) => {
+                line(false, "Browser pages", &format!("{b} hides them, so Paraglide works from pictures (slower). Close it and start it with"));
+                println!("{:19}{b} --force-renderer-accessibility", "");
+                println!("{:19}To keep it: add that flag to the Exec line of a copy of its .desktop file in ~/.local/share/applications,", "");
+                println!("{:19}or on Arch as a line in ~/.config/{b}-flags.conf. Pages may use a little more memory.", "");
+            }
+            None => line(true, "Browser pages", "no Chromium browser is running (with one open, this checks that its pages can be read)"),
+        }
         let portal = Command::new("busctl").args(["--user", "status", "org.freedesktop.portal.Desktop"]).output().is_ok_and(|o| o.status.success());
         line(portal, "Screen portal", if portal { "xdg-desktop-portal is running" } else { "xdg-desktop-portal isn't running: install xdg-desktop-portal-gnome" });
         for (tool, why) in [("pw-record", "listening (pipewire)"), ("gtk-launch", "opening apps (gtk3)"), ("xdg-open", "opening websites (xdg-utils)")] {
