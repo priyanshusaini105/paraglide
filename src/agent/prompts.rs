@@ -11,7 +11,7 @@ pub(crate) fn guide_prompt(coords: Coords, w: u32, h: u32) -> String {
     format!(
         "You show the user how to do something on their computer. You never click or type: you point, and they do it. \
 You get their question and a screenshot of their screen now. Reply with these lines and nothing else:\n\
-point X Y \"note\"    (circles that spot on their screen and writes the note beside it. The element they should use first; \
+point X Y \"note\"    (circles that spot on their screen and writes the note beside it. X Y = the middle of the element itself. The element they should use first; \
 then up to 3 more, in order, only for other elements they need that are on screen now. note = what to do there, at most 8 words; {space})\n\
 done \"how to do it\"   (one or two short, plain sentences, starting from the element you point at)\n\
 If what they need isn't on screen, point at where to start (a menu, a settings button, the search box) and say what comes \
@@ -41,7 +41,8 @@ fill N \"text\"        (put text in field N, replacing what it holds)\n"
             "click X Y \"label\"   (click the centre of an element; label = its visible text or name; {space})\n\
 double X Y \"label\" | rightclick X Y \"label\"   (double-click; right-click for a context menu)\n\
 point X Y \"note\"    (circle a spot on their screen and write a short note beside it: when they ask where or which one something is, \
-or to mark, circle or explain what is on screen. It presses nothing; up to 5, then done)\n\
+or to mark, circle or explain what is on screen. X Y = the middle of its own name or picture, never the empty space beside it. \
+It presses nothing; up to 5, then done in the same reply)\n\
 drag X1 Y1 X2 Y2    (press at the first point, release at the second: sliders, moving files or windows)\n"
         )
     } else {

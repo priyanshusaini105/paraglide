@@ -19,6 +19,7 @@ const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b
 const el = (cls) => { const d = document.createElement('div'); d.className = cls; document.body.append(d); return d; };
 function clearInk() { clearTimeout(fade); marks = []; taken = []; document.body.replaceChildren(); document.body.className = ''; }
 function mark(x, y, text) {
+  marks = marks.filter((m) => Math.hypot(m.x - x, m.y - y) > 24); // the same spot again: only the newest note
   marks.push({ x, y, text });
   draw();
   clearTimeout(fade); document.body.className = '';
