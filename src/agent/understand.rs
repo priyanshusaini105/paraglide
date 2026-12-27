@@ -98,7 +98,9 @@ pub const FALLBACK: &str = "openrouter:google/gemini-3.5-flash-lite";
 pub async fn understand(client: Client, said: String, browser: String, previous: Option<String>) -> Result<Understood> {
     let user = user_prompt(&said, &browser, previous.as_deref());
     let mut last_err = None;
-    for m in [MODEL, FALLBACK] {
+    // PARAGLIDE_UNDERSTAND=vendor:model uses another model for this, for example a local one.
+    let own = std::env::var("PARAGLIDE_UNDERSTAND").ok().filter(|m| !m.trim().is_empty());
+    for m in own.as_deref().map_or(vec![MODEL, FALLBACK], |m| vec![m]) {
         match client.chat_stream(&Spec::parse(m)?, SYSTEM, &user, None, None).await {
             Ok(s) => return Ok(Understood { raw: s.text.trim().to_string(), ..parse(&s.text) }),
             Err(e) => last_err = Some(e),

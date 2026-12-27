@@ -244,7 +244,7 @@ impl Client {
         jpeg: Option<&[u8]>,
         lines: Option<tokio::sync::mpsc::UnboundedSender<String>>,
     ) -> Result<Streamed> {
-        let body = Self::body(spec, system, user, jpeg, 256, true);
+        let body = Self::body(spec, system, user, jpeg, 700, true);
         let (mut resp, t) = self.post(&spec.vendor, "chat/completions", |r| r.json(&body)).await?;
         let (mut buf, mut text) = (String::new(), String::new());
         let (mut first_token, mut first_line, mut sent) = (None, None, 0);

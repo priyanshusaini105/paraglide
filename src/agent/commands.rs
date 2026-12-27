@@ -28,6 +28,17 @@ pub(crate) enum Cmd {
     Look(String),
     /// Guide mode: show them how (point at things, explain), never act.
     Show(String),
+    /// Press an element by role and name (`nth` of those with the same name).
+    Tap { role: String, name: String, nth: usize },
+    /// Put text in a field, found the same way.
+    Fill { role: String, name: String, nth: usize, text: String },
+    /// The same two by their number in the list the model was shown; `resolve` turns them into names.
+    TapN(usize),
+    FillN(usize, String),
+    /// Something to remember for later steps (a price, a name): it isn't an action.
+    Note(String),
+    /// The model needs the picture, not only the list.
+    See,
     /// Guide mode: point at an element with a label, without clicking.
     Point { x: f64, y: f64, label: String },
 }
@@ -77,6 +88,20 @@ pub(crate) fn parse_line(line: &str) -> Option<(Cmd, bool)> {
             };
             Cmd::Click { x, y, label, how }
         }
+        "tap" => match words.get(1)?.trim_matches(['[', ']']).parse() {
+            Ok(n) => Cmd::TapN(n),
+            Err(_) => Cmd::Tap { role: words[1].to_string(), name: quoted(line)?, nth: nth(line) },
+        },
+        "fill" => match words.get(1)?.trim_matches(['[', ']']).parse() {
+            Ok(n) => Cmd::FillN(n, rest(line.split_once(' ')?.1)),
+            Err(_) => {
+                let (target, text) = line.split_once("\" = \"")?;
+                let (role, n) = words[1].split_once('#').unwrap_or((words[1], "1"));
+                Cmd::Fill { role: role.to_string(), name: target.split_once('"')?.1.to_string(), nth: n.parse::<usize>().ok()?.saturating_sub(1), text: text.strip_suffix('"').unwrap_or(text).to_string() }
+            }
+        },
+        "note" => Cmd::Note(rest(line)),
+        "see" => Cmd::See,
         "drag" => {
             let n: Vec<f64> = words[1..].iter().filter_map(|w| w.parse().ok()).collect();
             let [x1, y1, x2, y2] = n[..] else { return None };
@@ -102,15 +127,49 @@ pub(crate) fn parse_line(line: &str) -> Option<(Cmd, bool)> {
     Some((cmd, risky))
 }
 
+/// `tap button "Next" #2`: the second one with that name, as 1. (A fill keeps it by the role:
+/// `fill field#2 "City" = "Lisbon"`.)
+fn nth(line: &str) -> usize {
+    let after = line.rsplit_once('"').map_or("", |(_, r)| r);
+    let n = after.trim().strip_prefix('#').and_then(|n| n.parse::<usize>().ok());
+    n.unwrap_or(1).saturating_sub(1)
+}
+
+/// Turn list numbers into names, and a click by position into a press by name when exactly one
+/// element has that label: names still work when the window moves or the page changes.
+pub(crate) fn resolve(cmd: Cmd, screen: &crate::platform::elements::Screen) -> Result<Cmd, String> {
+    let at = |n: usize| screen.items.get(n.wrapping_sub(1)).ok_or(format!("there is no element {n}"));
+    Ok(match cmd {
+        Cmd::TapN(n) => at(n).map(|e| Cmd::Tap { role: e.role.clone(), name: e.name.clone(), nth: e.nth })?,
+        Cmd::FillN(n, text) => at(n).map(|e| Cmd::Fill { role: e.role.clone(), name: e.name.clone(), nth: e.nth, text })?,
+        Cmd::Click { x, y, label, how: ClickKind::Left } => match screen.only(&label) {
+            Some(e) => Cmd::Tap { role: e.role.clone(), name: e.name.clone(), nth: e.nth },
+            None => Cmd::Click { x, y, label, how: ClickKind::Left },
+        },
+        c => c,
+    })
+}
+
 /// Keyword list, plus the model's own RISKY flag.
 pub(crate) fn is_risky(cmd: &Cmd, flagged: bool) -> bool {
     let text = match cmd {
-        Cmd::Click { label, .. } => label.to_lowercase(),
+        Cmd::Click { label, .. } | Cmd::Tap { name: label, .. } => label.to_lowercase(),
         Cmd::Type(t) => t.to_lowercase(),
         Cmd::Press(k) => k.to_lowercase(),
         _ => String::new(),
     };
     flagged || RISKY_WORDS.iter().any(|w| text.contains(w))
+}
+
+/// A step as it is remembered: with its RISKY mark, so a replay asks again.
+pub(crate) fn stored(cmd: &Cmd, flagged: bool) -> String {
+    step_line(cmd) + if flagged { " RISKY" } else { "" }
+}
+
+/// Steps that point at a place on the screen: true today, wrong tomorrow.
+pub(crate) fn by_position(step: &str) -> bool {
+    let first = step.split_whitespace().next().unwrap_or_default().to_lowercase();
+    matches!(first.as_str(), "click" | "double" | "rightclick" | "drag" | "point" | "show")
 }
 
 /// A command as a planner line, for memory and replay.
@@ -126,6 +185,14 @@ pub(crate) fn step_line(cmd: &Cmd) -> String {
         }
         Cmd::Drag { from, to } => format!("drag {} {} {} {}", from.0, from.1, to.0, to.1),
         Cmd::Wait(ms) => format!("wait {ms}"),
+        Cmd::Tap { role, name, nth } if *nth > 0 => format!("tap {role} \"{name}\" #{}", nth + 1),
+        Cmd::Tap { role, name, .. } => format!("tap {role} \"{name}\""),
+        Cmd::Fill { role, name, nth, text } if *nth > 0 => format!("fill {role}#{} \"{name}\" = \"{text}\"", nth + 1),
+        Cmd::Fill { role, name, text, .. } => format!("fill {role} \"{name}\" = \"{text}\""),
+        Cmd::TapN(n) => format!("tap {n}"),
+        Cmd::FillN(n, t) => format!("fill {n} \"{t}\""),
+        Cmd::Note(t) => format!("note \"{t}\""),
+        Cmd::See => "see".into(),
         Cmd::Type(t) => format!("type \"{t}\""),
         Cmd::Press(k) => format!("press {k}"),
         Cmd::Scroll(n) => format!("scroll {} {}", if *n > 0 { "down" } else { "up" }, n.abs()),

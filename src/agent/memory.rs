@@ -161,13 +161,21 @@ impl Memory {
         if last.reward <= 0.0 {
             return None;
         }
+        let steps: Vec<String> = last.steps.iter().filter(|s| !s.starts_with("note ")).cloned().collect();
         let wins = same.iter().rev().take_while(|e| e.reward > 0.0).filter(|e| e.steps == last.steps).count();
         // Clicks depend on where things were on screen; risky steps always go through a model and a yes.
-        let safe = last.steps.iter().all(|s| {
+        let safe = steps.iter().all(|s| {
             let l = s.to_lowercase();
-            !l.starts_with("click") && !l.starts_with("look") && !l.starts_with("show") && !l.starts_with("point") && !l.ends_with("risky")
+            !crate::agent::commands::by_position(&l) && !l.starts_with("look") && !l.ends_with("risky")
         });
-        (wins >= 1 && safe).then(|| last.steps.clone())
+        // Pressing things by name on a page that changes deserves a second win before it runs unseen.
+        let named = steps.iter().any(|s| s.starts_with("tap ") || s.starts_with("fill "));
+        if steps.is_empty() || !safe || wins < if named { 2 } else { 1 } {
+            return None;
+        }
+        // They want something read out: do the known steps, then look.
+        let read = last.route == "agent" && crate::agent::routines::wants_answer(said);
+        Some(steps.into_iter().chain(read.then(|| format!("look \"{}\"", said.replace('"', "'")))).collect())
     }
 }
 
@@ -245,6 +253,15 @@ mod tests {
         let clicks = ["open \"Brave\"", "click 10 20 \"GitHub\""];
         let m = mem(vec![ep(1, "go to github", &clicks, 1.0), ep(2, "go to github", &clicks, 1.0)]);
         assert_eq!(m.replay("go to github"), None, "clicks by position are never replayed");
+        let taps = ["open \"Brave\"", "note \"x\"", "tap link \"GitHub\""];
+        let once = mem(vec![ep(1, "go to github", &taps, 1.0)]);
+        assert_eq!(once.replay("go to github"), None, "steps by name need two wins");
+        let twice = mem(vec![ep(1, "go to github", &taps, 1.0), ep(2, "go to github", &taps, 1.0)]);
+        assert_eq!(twice.replay("go to github"), Some(vec![taps[0].into(), taps[2].into()]), "notes are not steps");
+        let ask = mem(vec![ep(1, "what is the latest news", &["search \"latest news\""], 1.0)]);
+        assert_eq!(ask.replay("what is the latest news").unwrap().last().unwrap(), "look \"what is the latest news\"");
+        let double = mem(vec![ep(1, "go to github", &["double 1 2 \"x\""], 1.0)]);
+        assert_eq!(double.replay("go to github"), None);
         let m = mem(vec![ep(1, "go to github", &steps, 1.0), ep(2, "go to github", &steps, 1.0), ep(3, "go to github", &steps, -1.0)]);
         assert_eq!(m.replay("go to github"), None, "a failure since blocks replay");
     }

@@ -3,7 +3,9 @@
 //! the page sends back typed requests and Allow/Skip answers.
 
 pub mod bridge;
+pub mod control;
 pub mod doctor;
+pub mod mcp;
 pub mod settings;
 
 use std::sync::atomic::Ordering;
@@ -100,6 +102,12 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
             let Ok(msg) = serde_json::from_str::<Value>(req.body()) else { return };
             match msg["type"].as_str() {
                 Some("send") => crate::app::bridge::send_typed(msg["text"].as_str().unwrap_or_default().to_string()),
+                Some("stop") => crate::app::bridge::STOP.store(true, Ordering::Relaxed),
+                Some("routine_delete") => {
+                    if let Err(e) = crate::agent::routines::delete(msg["name"].as_str().unwrap_or_default()) {
+                        crate::app::bridge::ui_send(json!({"event": "routine_error", "error": format!("{e:#}")}));
+                    }
+                }
                 Some("settings") => {
                     std::thread::spawn(move || crate::app::settings::apply(&msg));
                 }

@@ -94,6 +94,7 @@ impl Screen {
     fn number(&mut self) {
         let mut seen = std::collections::HashMap::new();
         for e in &mut self.items {
+            e.name = short(&e.name, 160);
             let n = seen.entry((e.role.clone(), e.name.trim().to_lowercase())).or_insert(0usize);
             e.nth = *n;
             *n += 1;
@@ -222,7 +223,7 @@ mod imp {
             "check box" | "check menu item" => "checkbox",
             "radio button" | "radio menu item" => "radio",
             "link" => "link",
-            "entry" | "text" | "spin button" | "terminal" => "field",
+            "entry" | "text" | "spin button" => "field",
             "password text" => "password",
             "combo box" => "dropdown",
             "menu item" | "menu" => "option",

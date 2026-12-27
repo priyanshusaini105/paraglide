@@ -26,6 +26,8 @@ pub(crate) const PARTIAL_EVERY: usize = 16; // chunks (~0.5 s): transcribe what 
 
 pub(crate) enum Event {
     Typed(String),
+    /// A request from another program (MCP), with where its outcome goes.
+    Task { text: String, reply: tokio::sync::oneshot::Sender<serde_json::Value> },
     /// What has been said so far in utterance `id`, while it is still going. `settled`: sent as a
     /// silence begins (SETTLE_MS in), so it likely holds the whole request.
     Partial { id: u64, audio: Vec<f32>, settled: bool },
