@@ -18,6 +18,19 @@
     --mono: "JetBrains Mono", "SF Mono", "Cascadia Code", "DejaVu Sans Mono", ui-monospace, monospace;
     color-scheme: light;
   }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0E1020; --surface: #171A2E; --surface-2: #22263F; --border: #2C3150; --border-2: #252A45;
+      --text: #ECEEF8; --text-2: #B3B8D1; --text-3: #8D93B0;
+      --brand: #E85D04; --accent: #FF8A3D; --accent-soft: #33211A; --accent-line: #6B3E21;
+      --ok: #4ADE80; --ok-soft: #15301F; --warn: #FBBF24; --warn-soft: #33290F;
+      --err: #F87171; --err-soft: #3A1B1F; --info: #A5B4FC; --info-soft: #23264A;
+      --shadow-sm: none; --shadow: 0 6px 20px rgba(0,0,0,.35);
+      color-scheme: dark;
+    }
+    .btn.primary { color: #1A0D04; }
+    body.hud #hud { --text: #fff; }
+  }
   * { box-sizing: border-box; margin: 0; }
   html, body { height: 100%; }
   body { font: 14px/1.5 var(--font); color: var(--text); background: var(--bg); -webkit-font-smoothing: antialiased; overflow: hidden; }
@@ -53,7 +66,7 @@
   .stat { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
   .stat b { display: block; font-size: 20px; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
   .stat span { font-size: 11.5px; color: var(--text-3); }
-  .history { list-style: none; padding: 0; display: grid; gap: 2px; }
+  .history { list-style: none; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .history button {
     width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; padding: 8px 10px; border: 0; border-radius: 9px;
     background: transparent; cursor: pointer; font-size: 13px; color: var(--text-2); transition: background .15s var(--ease), color .15s;
@@ -68,7 +81,7 @@
 
   /* Main */
   .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  .topbar { display: flex; align-items: center; gap: 12px; height: 60px; padding: 0 8px 0 28px; border-bottom: 1px solid var(--border); background: rgba(255,255,255,.85); backdrop-filter: blur(8px); user-select: none; -webkit-user-select: none; cursor: default; }
+  .topbar { display: flex; align-items: center; gap: 12px; height: 60px; padding: 0 8px 0 28px; border-bottom: 1px solid var(--border); background: var(--surface); user-select: none; -webkit-user-select: none; cursor: default; }
   .topbar h1 { font-size: 16px; font-weight: 650; letter-spacing: -.01em; }
   .topbar .sub { font-size: 13px; color: var(--text-3); }
   .topbar .grow { flex: 1; }
@@ -132,13 +145,29 @@
   .send:not(:disabled):active { transform: scale(.97); }
   .hint { text-align: center; font-size: 12px; color: var(--text-3); margin-top: 8px; }
 
+  .tabs { display: flex; gap: 4px; }
+  .tabs button { height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: transparent; color: var(--text-2); font-weight: 600; cursor: pointer; }
+  .tabs button:hover { background: var(--surface-2); }
+  .tabs button[aria-selected=true] { color: var(--text); background: var(--surface-2); }
+  .stop { height: 40px; padding: 0 16px; border-radius: 11px; border: 1px solid var(--err); background: var(--err-soft); color: var(--err); font-weight: 600; cursor: pointer; }
+  .plan { margin-top: 10px; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; } .plan b { font-weight: 600; color: var(--text); }
+  .link { border: 0; background: transparent; color: var(--accent); font-weight: 600; cursor: pointer; padding: 6px 8px; margin: -6px 0; border-radius: 8px; }
+  .link:hover { background: var(--accent-soft); }
+  .notice { display: flex; align-items: center; gap: 12px; margin-top: 20px; padding: 12px 16px; border-radius: 12px; background: var(--warn-soft); color: var(--text); font-size: 13.5px; text-align: left; }
+  .rt { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-top: 12px; }
+  .rt label { font-size: 12.5px; color: var(--text-2); flex: 1 1 150px; } .rt input { display: block; width: 100%; height: 40px; margin-top: 4px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; }
+  .rt .btn { flex: none; min-height: 40px; padding: 0 16px; }
+  .slot { color: var(--accent); font-weight: 600; }
+  details { margin-top: 10px; font-size: 13px; color: var(--text-2); } summary { cursor: pointer; }
+
   /* Confirmation */
   .scrim { position: fixed; inset: 0; background: rgba(18,20,43,.4); z-index: 30; display: grid; place-items: center; animation: fade .2s both; }
-  .modal { width: min(460px, calc(100% - 32px)); background: var(--surface); border-radius: 18px; padding: 22px; box-shadow: 0 20px 60px rgba(18,20,43,.25); animation: pop .22s var(--ease) both; }
+  .modal { width: min(460px, calc(100% - 32px)); background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 22px; box-shadow: 0 20px 60px rgba(18,20,43,.25); animation: pop .22s var(--ease) both; }
   .modal .ic { width: 40px; height: 40px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); display: grid; place-items: center; margin-bottom: 12px; }
   .modal .ic svg { width: 20px; height: 20px; }
   .modal h2 { font-size: 17px; font-weight: 650; }
   .modal p { color: var(--text-2); font-size: 13.5px; margin-top: 4px; }
+  .ctx { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin-top: 14px; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; } .ctx dt { color: var(--text-3); }
   .modal code { display: block; margin-top: 14px; padding: 12px 14px; border-radius: 10px; background: var(--surface-2); font: 13px/1.5 var(--mono); overflow-wrap: anywhere; }
   .row { display: flex; gap: 10px; margin-top: 18px; }
   .btn { flex: 1; font-weight: 600; min-height: 44px; border-radius: 12px; cursor: pointer; border: 1px solid var(--border); background: var(--surface); transition: filter .15s, transform .15s; }
@@ -261,8 +290,7 @@
 
   <div class="main">
     <div class="topbar" id="topbar">
-      <div><h1>Activity</h1></div>
-      <span class="sub" id="topSub">Say what you want done, or type it.</span>
+      <div class="tabs" role="tablist"><button role="tab" data-tab="activity" aria-selected="true">Activity</button><button role="tab" data-tab="routines" aria-selected="false">Routines <span id="rCount"></span></button></div>
       <div class="grow"></div>
       <button class="wbtn" id="openSettings" aria-label="Settings" title="Settings"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
       <button class="wbtn" data-win="minimize" aria-label="Minimize"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
@@ -275,6 +303,7 @@
       <form id="composer" autocomplete="off">
         <svg class="i mic" id="micIcon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></svg>
         <input id="input" aria-label="Type a request" placeholder="Speak, or type a request…">
+        <button class="stop" id="stop" type="button" hidden>Stop</button>
         <button class="send" id="send" type="submit" disabled>Send<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
       </form>
       <div class="hint" id="hint">The mic is always on. Keep talking: new requests wait their turn; say “stop” or correct it to change what's running.</div>
@@ -329,6 +358,7 @@ const ICON = {
   scroll: '<path d="M12 5v14M6 13l6 6 6-6"/>',
   click: '<path d="m4 4 7 17 2.5-7.5L21 11z"/>',
   look: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  tap: '<path d="m4 4 7 17 2.5-7.5L21 11z"/>', fill: '<path d="M4 7V5h16v2M9 19h6M12 5v14"/>',
   done: '<path d="M20 6 9 17l-5-5"/>',
   warn: '<path d="M12 3 2 20h20L12 3zM12 10v4M12 17h.01"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
@@ -348,10 +378,18 @@ const model = (m) => String(m || '–').replace(/^[a-z]+:/, '').replace(/^[^/]+\
 // A run of requests close together: the overlay counts them and times them, for real.
 const streak = { start: 0, last: 0, tasks: 0 };
 const touch = () => { const now = performance.now(); if (!streak.start || (now - streak.last > 20000 && !S.working)) Object.assign(streak, { start: now, tasks: 0 }); streak.last = now; };
-const S = { ready: false, live: false, mic: null, micName: '', info: {}, working: 0, partial: '', held: '', ask: null, fatal: null, reqs: [] };
+// The step that needs a yes, in words: "Press the button “Delete account”".
+const plain = (line) => {
+  const t = String(line).replace(/\s+RISKY$/i, ''), st = step(t), role = (t.match(/^tap (\w+)/) || [])[1];
+  if (st.verb === 'tap') return `Press the ${role} “${st.arg}”`;
+  if (['click', 'double', 'rightclick'].includes(st.verb)) return `${st.label} “${st.arg}”`;
+  if (['type', 'fill', 'open', 'press', 'search'].includes(st.verb)) return `${st.label} ${st.verb === 'press' ? st.arg : `“${st.arg}”`}`;
+  return t;
+};
+const S = { ready: false, live: false, mic: null, micName: '', info: {}, working: 0, partial: '', held: '', ask: null, fatal: null, reqs: [], routines: [], tab: 'activity' };
 const req = (id) => {
   let r = S.reqs.find((r) => r.id === id);
-  if (!r) { r = { id, said: '', route: '', how: '', steps: [], summary: '', ms: 0, unsure: false }; S.reqs.push(r); }
+  if (!r) { r = { id, said: '', route: '', how: '', steps: [], summary: '', ms: 0, unsure: false, plan: '', changes: [], savable: false }; S.reqs.push(r); }
   return r;
 };
 // A step line from the agent ("search \"cats\"", "click 250 82 \"Search\"", "press ctrl+t") as verb + argument.
@@ -359,9 +397,9 @@ const step = (line) => {
   const m = String(line).trim().match(/^(\w+)\s*(.*)$/) || [null, 'click', line];
   const verb = m[1].toLowerCase();
   let arg = m[2].replace(/\s+RISKY$/i, '');
-  const q = arg.match(/"([^"]*)"/);
-  if (q) arg = q[1];
-  const label = { search: 'Search', open: 'Open', press: 'Press', type: 'Type', scroll: 'Scroll', click: 'Click', look: 'Look', done: 'Done' }[verb] || verb;
+  const q = arg.match(/"([^"]*)"/), f = verb === 'fill' && arg.match(/^\S+ "(.*?)" = "(.*)"$/);
+  if (f) arg = `${f[1]}: ${f[2]}`; else if (q) arg = q[1];
+  const label = { search: 'Search', open: 'Open', press: 'Press', type: 'Type', scroll: 'Scroll', click: 'Click', tap: 'Press', fill: 'Fill in', double: 'Double-click', rightclick: 'Right-click', drag: 'Drag', wait: 'Wait', look: 'Look', done: 'Done' }[verb] || verb;
   return { verb, label, arg };
 };
 
@@ -379,7 +417,10 @@ window.pg = {
       case 'understood': req(id).said = s('text'); break;
       case 'early': { const r = req(id); r.said = s('partial'); r.route = 'direct'; r.how = 'done'; touch(); streak.tasks++; break; }
       case 'ignored': S.reqs = S.reqs.filter((r) => r.id !== id); S.working = 0; break;
-      case 'ask': S.ask = { id, line: s('line'), until: e.countdown_s ? Date.now() + e.countdown_s * 1000 : 0 }; break;
+      case 'ask': S.ask = { id, line: s('line'), window: s('window'), request: s('request'), remote: !!e.remote, until: e.countdown_s ? Date.now() + e.countdown_s * 1000 : 0 }; break;
+      case 'plan': req(id).plan = s('text'); break;
+      case 'changed': req(id).changes.push(s('text')); break;
+      case 'routines': S.routines = e.routines || []; lastHtml = ''; break;
       case 'allow_all': S.allowAll = true; break;
       case 'settings': S.settings = e; showKeyState();
         $('hint').textContent = e.push_to_talk ? `Hold ${TALK_KEY} while you speak. New requests wait their turn; say “stop” or correct it to change what's running.` : "The mic is always on. Keep talking: new requests wait their turn; say “stop” or correct it to change what's running."; if (!e.has_key && !window.HUD && !S.askedKey) { S.askedKey = true; openSettings(true); } break;
@@ -394,7 +435,7 @@ window.pg = {
         S.ask = null; S.working = 0;
         const r = req(id);
         if (!r.said) r.said = s('request');
-        Object.assign(r, { route: s('route'), how: s('how'), summary: s('summary'), ms: e.total_ms || 0 });
+        Object.assign(r, { route: s('route'), how: s('how'), summary: s('summary'), ms: e.total_ms || 0, savable: !!e.savable });
         if (r.how === 'done' || r.how === 'dry_run') { touch(); streak.tasks++; }
         break;
       }
@@ -416,7 +457,7 @@ function statusOf() {
 }
 
 function card(r) {
-  const badge = { direct: ['direct', 'Instant'], instant: ['direct', 'No model'], learned: ['learned', 'Learned'], agent: ['agent', 'Agent'], guide: ['agent', 'Guide'] }[r.route];
+  const badge = { direct: ['direct', 'Instant'], instant: ['direct', 'No model'], learned: ['learned', 'Learned'], routine: ['learned', 'Routine'], save: ['learned', 'Routine'], agent: ['agent', 'Agent'], guide: ['agent', 'Guide'] }[r.route];
   const steps = r.steps.map((st) => `<li class="${st.failed ? 'fail' : ''}"><span class="ic">${svg(st.verb)}</span><span>${esc(st.label)}</span><span class="arg">${esc(st.arg)}</span></li>`).join('');
   let foot;
   if (!r.how) foot = `<div class="foot"><span class="spin" aria-hidden="true"></span>Working…</div>`;
@@ -429,8 +470,21 @@ function card(r) {
     else if (r.how === 'stopped') foot = `<div class="foot">${svg('x')}Stopped what was running</div>`;
     else foot = `<div class="foot bad">${svg('x')}${esc(r.how.replace(/_/g, ' '))}${t}</div>`;
   }
+  const save = r.savable && r === [...S.reqs].reverse().find((x) => x.savable) ? '<button class="link" data-save>Save as routine</button>' : '';
+  if (save) foot = foot.replace('<span class="t">', save + '<span class="t">').replace('class="foot done"', 'class="foot done" style="align-items:center"');
+  const plan = (r.plan && !r.how ? `<div class="plan"><b>Plan</b> ${esc(r.plan)}</div>` : '') + r.changes.map((c) => `<div class="plan"><b>You changed it:</b> ${esc(c)}</div>`).join('');
   return `<article class="card" id="r${r.id}"><div class="top"><div class="said">${esc(r.said || '…')}</div>${badge ? `<span class="badge ${badge[0]}">${badge[1]}</span>` : ''}</div>
-    ${steps ? `<ul class="steps">${steps}</ul>` : ''}${r.summary ? `<div class="answer">${esc(r.summary)}</div>` : ''}${foot}</article>`;
+    ${plan}${steps ? `<ul class="steps">${steps}</ul>` : ''}${r.summary ? `<div class="answer">${esc(r.summary)}</div>` : ''}${foot}</article>`;
+}
+
+const slots = (says) => esc(says).replace(/\{(\w+)\}/g, '<span class="slot">$1</span>');
+function routines() {
+  if (!S.routines.length) return `<div class="hero"><h2>No routines yet</h2><p>When a task on the screen worked, say “save this”. Next time it runs without a model, in about a second, with the words you change.</p></div>`;
+  return S.routines.map((r, i) => `<article class="card"><div class="top"><div class="said">${esc(r.name)}</div>${r.runs ? `<span class="badge learned">Ran ${r.runs}× · ${(r.last_ms / 1000).toFixed(1)} s</span>` : ''}</div>
+    <div class="plan">Say: ${slots(r.says)}</div>
+    <form class="rt" data-run="${i}">${r.inputs.map((n) => `<label>${esc(n.name.replace(/_/g, ' '))}<input name="${esc(n.name)}" value="${esc(n.example)}"></label>`).join('')}
+      <button class="btn primary" type="submit">Run</button><button class="btn" type="button" data-del="${i}">${S.del === r.name ? 'Delete it?' : 'Delete'}</button></form>
+    <details><summary>${r.steps.length} steps</summary><ul class="steps">${r.steps.map((x) => { const st = step(x); return `<li><span class="ic">${svg(st.verb)}</span><span>${esc(st.label)}</span><span class="arg">${esc(st.arg)}</span></li>`; }).join('')}</ul></details></article>`).join('');
 }
 
 const IDEAS = [
@@ -455,7 +509,7 @@ function sidebar() {
   const times = ended.map((r) => r.ms).filter(Boolean).sort((a, b) => a - b);
   $('sReq').textContent = S.reqs.length; $('sDone').textContent = done.length;
   $('sTime').textContent = times.length ? (times[times.length >> 1] / 1000).toFixed(1) + ' s' : '–';
-  $('sInstant').textContent = ended.length ? Math.round(100 * ended.filter((r) => ['direct', 'instant', 'learned'].includes(r.route)).length / ended.length) + '%' : '–';
+  $('sInstant').textContent = ended.length ? Math.round(100 * ended.filter((r) => ['direct', 'instant', 'learned', 'routine'].includes(r.route)).length / ended.length) + '%' : '–';
   const hist = [...S.reqs].reverse().map((r) => {
     const icon = !r.how ? `<span class="run">${svg('spark')}</span>` : (r.how === 'done' || r.how === 'dry_run') ? `<span class="ok">${svg('done')}</span>` : `<span class="bad">${svg('x')}</span>`;
     return `<li><button data-go="${r.id}">${icon}<span class="label">${esc(r.said || '…')}</span></button></li>`;
@@ -469,7 +523,7 @@ function hud() {
   $('hTag').textContent = S.allowAll ? 'Auto-allow on' : S.live ? 'Live · real time' : 'Dry run';
   document.body.classList.toggle('asking', !!S.ask);
   $('hAsk').hidden = !S.ask;
-  const ask = S.ask ? `<code>${esc(S.ask.line)}</code><div class="row">${always}<button class="btn" id="skip">Skip</button><button class="btn primary" id="allow">${allowText()}</button></div>` : '';
+  const ask = S.ask ? `<code>${esc(plain(S.ask.line))}</code><div class="row">${S.ask.remote ? '<span class="always">Asked by another program</span>' : always}<button class="btn" id="skip">Skip</button><button class="btn primary" id="allow">${allowText()}</button></div>` : '';
   if (ask !== lastModal) { $('hAsk').innerHTML = ask; lastModal = ask; }
   $('hTasks').textContent = streak.tasks; $('hWord').textContent = streak.tasks === 1 ? 'task' : 'tasks';
   const end = S.working ? performance.now() : streak.last;
@@ -477,24 +531,27 @@ function hud() {
   const cur = S.reqs.find((r) => r.id === S.working), last = [...S.reqs].reverse().find((r) => r.how);
   let line;
   if (S.partial || S.held) line = `<div class="bars"><i></i><i></i><i></i><i></i></div><span class="q">${esc(S.partial || S.held)}</span>`;
-  else if (cur) { const st = cur.steps[cur.steps.length - 1]; line = `<span class="spin"></span><span>${esc(cur.said)}${st ? ` · ${esc(st.label)} ${esc(st.arg)}` : ''}</span>`; }
+  else if (cur) { const st = cur.steps[cur.steps.length - 1]; line = `<span class="spin"></span><span>${esc(cur.said)}${st ? ` · ${esc(st.label)} ${esc(st.arg)}` : cur.plan ? ` · ${esc(cur.plan)}` : ''}</span>`; }
   else if (last) line = `<span class="ok">${svg(last.how === 'done' ? 'done' : 'x')}</span><span>${esc(last.said)} · ${(last.ms / 1000).toFixed(1)} s</span>`;
   else line = '<span class="q">Just speak</span>';
   if ($('hLine').innerHTML !== line) $('hLine').innerHTML = line;
 }
 
-let lastHtml = '', lastModal = '';
+var lastHtml = '', lastModal = '';
 const always = '<label class="always"><input type="checkbox" id="always"> Don’t ask again this session</label>';
 function render() {
   if (window.HUD) return hud();
   sidebar();
+  $('stop').hidden = !S.working || !!S.ask; $('rCount').textContent = S.routines.length || '';
+  document.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', b.dataset.tab === S.tab));
   $('micIcon').classList.toggle('on', S.mic === true);
   let html;
   if (S.fatal) html = `<div class="fatal"><strong>Paraglide could not start.</strong><br>${esc(S.fatal)}</div>`;
   else if (!S.ready) html = `<div class="boot"><span class="spin"></span>Loading speech-to-text and screen access…</div>`;
+  else if (S.tab === 'routines') html = routines();
   else if (!S.reqs.length) html = `<div class="hero"><div class="mark">${document.querySelector('.brand .mark').innerHTML}</div><h2>Just say it.</h2>
       <p>Paraglide is listening. Ask in your own words and it does it on your computer, or try one of these.</p>
-      <div class="ideas">${IDEAS.map(([ic, t, d]) => `<button class="idea" data-say="${esc(t)}"><span class="ic">${svg(ic)}</span><span><b>${esc(t)}</b><span class="d">${esc(d)}</span></span></button>`).join('')}</div></div>`;
+      <div class="ideas">${IDEAS.map(([ic, t, d]) => `<button class="idea" data-say="${esc(t)}"><span class="ic">${svg(ic)}</span><span><b>${esc(t)}</b><span class="d">${esc(d)}</span></span></button>`).join('')}</div>${S.live ? '' : '<div class="notice"><span>Dry run is on: Paraglide shows what it would do and touches nothing.</span><button class="link" data-live>Turn on Live</button></div>'}</div>`;
   else html = S.reqs.map(card).join('');
   if (html !== lastHtml) {
     const c = $('content'), atBottom = c.scrollHeight - c.scrollTop - c.clientHeight < 60;
@@ -505,9 +562,10 @@ function render() {
   $('hearing').innerHTML = S.held ? `<div class="hearing">${bars}<span class="txt">${esc(S.held)} — waiting for the rest</span></div>`
     : S.partial ? `<div class="hearing">${bars}<span class="txt">${esc(S.partial)}</span></div>` : '';
   const modal = S.ask ? `<div class="scrim"><div class="modal" role="alertdialog" aria-labelledby="askT"><div class="ic">${svg('shield')}</div><h2 id="askT">${S.ask.until ? 'Do this step?' : 'Allow this step?'}</h2>
-    <p>${S.ask.until ? 'This could send, delete or change something. It goes ahead by itself unless you skip it.' : 'This could send, delete or change something. Nothing happens until you allow it.'}</p><code>${esc(S.ask.line)}</code>
+    <p>${S.ask.until ? 'This could send, delete or change something. It goes ahead by itself unless you skip it.' : 'This could send, delete or change something. Nothing happens until you allow it.'}</p><code>${esc(plain(S.ask.line))}</code>
+    <dl class="ctx">${S.ask.window ? `<dt>In</dt><dd>${esc(S.ask.window)}</dd>` : ''}<dt>For</dt><dd>${esc(S.ask.request)}</dd>${S.ask.remote ? '<dt>From</dt><dd>Another program on this computer, not you</dd>' : ''}</dl>
     <div class="row"><button class="btn" id="skip">Skip</button><button class="btn primary" id="allow">${allowText()}</button></div>
-    ${always}<div class="hint">or say “yes” · Esc skips</div></div></div>` : '';
+    ${S.ask.remote ? '' : always}<div class="hint">or say “yes” · Esc skips</div></div></div>` : '';
   if (modal !== lastModal) { $('modal').innerHTML = modal; lastModal = modal; if (S.ask) $('skip').focus(); }
 }
 
@@ -516,6 +574,11 @@ document.addEventListener('click', (ev) => {
   if (t.dataset.say) send(t.dataset.say);
   if (t.dataset.win) post({ type: t.dataset.win });
   if (t.dataset.go) { const el = $('r' + t.dataset.go); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); } }
+  if (t.dataset.tab) { S.tab = t.dataset.tab; render(); }
+  if ('save' in t.dataset) send('save this');
+  if ('live' in t.dataset) openSettings();
+  if (t.dataset.del) { const r = S.routines[t.dataset.del]; if (S.del === r.name) { S.del = ''; post({ type: 'routine_delete', name: r.name }); } else { S.del = r.name; render(); } }
+  if (t.id === 'stop') post({ type: 'stop' });
   if (t.id === 'openSettings') openSettings();
   if (t.id === 'allow') send($('always')?.checked ? 'always' : 'y');
   if (t.id === 'skip') send('n');
@@ -526,6 +589,12 @@ for (const el of [$('topbar'), document.querySelector('.brand')]) {
   el.addEventListener('mousedown', (ev) => { if (ev.button === 0 && ev.detail === 1 && !ev.target.closest('button')) post({ type: 'drag' }); });
   el.addEventListener('dblclick', (ev) => { if (!ev.target.closest('button')) post({ type: 'maximize' }); });
 }
+document.addEventListener('submit', (ev) => {
+  const i = ev.target.dataset.run; if (i === undefined) return;
+  ev.preventDefault();
+  const r = S.routines[i], v = new FormData(ev.target);
+  S.tab = 'activity'; send(r.says.replace(/\{(\w+)\}/g, (m, n) => v.get(n) || r.inputs.find((x) => x.name === n)?.example || m));
+});
 $('input').addEventListener('input', () => { $('send').disabled = !$('input').value.trim(); });
 $('composer').addEventListener('submit', (ev) => {
   ev.preventDefault();

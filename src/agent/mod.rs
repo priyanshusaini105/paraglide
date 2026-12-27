@@ -162,6 +162,8 @@ struct Ctx<'a> {
     /// Typed lines taken in while something ran (their ids), and whether one changed the running request.
     typed: u64,
     changed: bool,
+    /// The running request came from another program (MCP).
+    remote: bool,
     /// The last request the screen agent finished and its steps: what "save this" saves.
     last_done: Option<(String, Vec<String>)>,
     /// You ticked "don't ask again this session": risky steps run without asking until restart.
@@ -273,6 +275,13 @@ impl Ctx<'_> {
     /// was said before that is dropped too: the stop or correction comes next.
     async fn stop_asked(&mut self) -> bool {
         if STOP.swap(false, Ordering::Relaxed) {
+            // Stop means all of it: what other programs have waiting goes too.
+            for e in std::mem::take(&mut self.pending) {
+                match e {
+                    Event::Task { reply, .. } => drop(reply.send(json!({"how": "interrupted", "summary": "Stopped before it started."}))),
+                    e => self.pending.push_back(e),
+                }
+            }
             return true;
         }
         let mut by = None;
@@ -402,12 +411,15 @@ impl Ctx<'_> {
         let mut confirmed = Value::Null;
         if risky {
             println!("  ! risky: {cmd:?}{}", if flagged { " (flagged by the model)" } else { "" });
-            if self.live && self.allow_all {
+            // Shortcuts you chose are for your own requests: another program's always wait for you.
+            if self.live && self.allow_all && !self.remote {
                 println!("    allowed: you said don't ask again this session");
                 confirmed = json!(true);
             } else if self.live {
-                let wait = crate::app::settings::countdown();
-                self.log.event(self.req, "ask", json!({"line": line, "cmd": format!("{cmd:?}"), "countdown_s": wait}));
+                let wait = if self.remote { 0 } else { crate::app::settings::countdown() };
+                let window = elements::snapshot().await.map(|s| s.window).unwrap_or_default();
+                self.log.event(self.req, "ask", json!({"line": line, "cmd": format!("{cmd:?}"), "countdown_s": wait,
+                    "window": window, "request": self.request, "remote": self.remote}));
                 // With a countdown set (Settings), the step goes ahead unless you skip it in time.
                 let ok = match wait {
                     0 => self.confirm().await,
@@ -636,6 +648,11 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, mut h
                     Ok(true) => {
                         cx.steps.push(line.clone());
                         history.push(line);
+                    }
+                    Ok(false) if cx.live => {
+                        history.push(format!("THE USER SAID NO to: {line}. Don't do it another way; do the rest without it, or finish with done"));
+                        n += 1;
+                        break;
                     }
                     Ok(false) => {}
                     Err(e) => {
@@ -907,6 +924,7 @@ pub async fn run(args: &[String]) -> Result<()> {
         last_done: None,
         typed: 0,
         changed: false,
+        remote: false,
         allow_all: false,
     };
     // While you talk, the newest transcript is understood in the background (one call at a time),
@@ -941,7 +959,9 @@ pub async fn run(args: &[String]) -> Result<()> {
             Event::Task { text, reply } => {
                 cx.req += 1;
                 log.event(cx.req, "typed", json!({"text": text, "from": "another program"}));
+                cx.remote = true;
                 let outcome = handle(&mut cx, &client, &spec, &text, None, Instant::now()).await;
+                cx.remote = false;
                 let _ = reply.send(outcome);
             }
             Event::Partial { id, audio, settled } => {
