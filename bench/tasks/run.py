@@ -8,6 +8,14 @@ import argparse, json, pathlib, subprocess, sys, threading, time, wave
 
 HERE = pathlib.Path(__file__).resolve().parent
 EXE = HERE.parents[1] / "target/release/paraglide"
+# --routines: do it once, save it, replay it with other words, then on a page whose button was renamed.
+ROUTINE = [
+    ("form", "Book a trip to Lisbon in Business class with a vegetarian meal", "Booked Lisbon in Business with meal"),
+    ("form", "save this as Trip", ""),
+    ("form", "Book a trip to San Jose in Economy class with a vegetarian meal", "Booked San Jose in Economy with meal"),
+    ("form-changed", "Book a trip to Porto in Business class with a vegetarian meal", "Booked Porto in Business with meal"),
+    ("form-changed", "Book a trip to Rome in Economy class with a vegetarian meal", "Booked Rome in Economy with meal"),
+]
 TASKS = [
     ("form", "Book a trip to Lisbon in Business class with a vegetarian meal", "Booked Lisbon in Business with meal"),
     ("shop", "Put the cheapest laptop that has at least 16 GB of memory and is in stock in the cart", "cart: Falcon 15"),
@@ -21,7 +29,7 @@ def rpc(p, i, method, **params):
     return json.loads(p.stdout.readline())["result"]
 
 def main():
-    a = argparse.ArgumentParser(); a.add_argument("planner"); a.add_argument("--times", type=int, default=1); a.add_argument("--open", default="xdg-open"); a.add_argument("--task")
+    a = argparse.ArgumentParser(); a.add_argument("planner"); a.add_argument("--times", type=int, default=1); a.add_argument("--open", default="xdg-open"); a.add_argument("--task"); a.add_argument("--routines", action="store_true")
     a = a.parse_args()
     quiet = pathlib.Path(subprocess.os.environ.get("TMPDIR", "/tmp")) / "paraglide-quiet.wav"
     with wave.open(str(quiet), "wb") as w:
@@ -38,7 +46,7 @@ def main():
         mcp = subprocess.Popen([EXE, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         rpc(mcp, 0, "initialize", protocolVersion="2025-06-18"); won = n = 0
         for i in range(a.times):
-            for name, say, want, *change in TASKS:
+            for name, say, want, *change in ROUTINE if a.routines else TASKS:
                 if a.task and a.task != name: continue
                 subprocess.run([*a.open.split(), f"file://{HERE}/{name}.html"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(2)
                 if change: threading.Timer(2, lambda: (app.stdin.write(change[0] + "\n"), app.stdin.flush())).start()

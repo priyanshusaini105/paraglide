@@ -1228,7 +1228,8 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
         return json!({"how": "ignored", "summary": "That wasn't a request."});
     }
     // Saying the same thing again right after it "finished" means it didn't work.
-    if cx.live && cx.memory.rephrase_of_last(said, unix_ms()) {
+    // (Not with a routine: that is the same task with other words filled in.)
+    if cx.live && routine.is_none() && cx.memory.rephrase_of_last(said, unix_ms()) {
         if let Some(req) = cx.memory.rescore_last(-1.0, "rephrased") {
             println!("  learned: the last attempt at {req:?} did not work");
             cx.log.event(cx.req, "feedback", json!({"for": req, "reward": -1.0, "why": "rephrased"}));

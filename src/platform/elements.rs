@@ -159,6 +159,10 @@ pub async fn find(role: &str, name: &str, nth: usize, wait: Duration) -> Result<
 }
 
 pub async fn press(e: &Element) -> Result<Pressed> {
+    // Picking what is already picked does nothing by hand, but by name Chromium unpicks it.
+    if matches!(e.role.as_str(), "option" | "radio" | "tab") && e.note.split(", ").any(|n| n == "selected" || n == "checked") {
+        return Ok(Pressed::Done);
+    }
     if e.note.contains("disabled") {
         bail!("{} \"{}\" is disabled", e.role, e.name);
     }
