@@ -465,12 +465,19 @@ fn ms(d: Duration) -> String {
     format!("{} ms", d.as_millis())
 }
 
+/// Did this step press or fill something, so that the screen has changed since the model saw it?
+fn pressed(step: &str) -> bool {
+    ["tap", "fill", "click", "double", "rightclick", "drag"].contains(&step.split_whitespace().next().unwrap_or_default())
+}
+
 /// The screen agent: look, act, repeat. It reads the window's elements by name and takes a picture
 /// only when that isn't enough. `history` is what was already done for this request.
 /// Returns how it ended (for the log) and the model's summary if any.
 async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, mut history: Vec<String>, t0: Instant) -> Result<(&'static str, String)> {
     let mut spec = spec.clone();
     let (mut want_picture, mut stuck) = (false, false);
+    // Every (screen, steps) so far: the same steps on the same screen go nowhere, however long the loop is.
+    let mut tried: Vec<(String, Vec<String>)> = Vec::new();
     let mut last_turn: Vec<String> = Vec::new();
     let turns = if cx.live { MAX_TURNS } else { 1 };
     for turn in 1..=turns {
@@ -483,18 +490,19 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, mut h
         let listed = !screen.items.is_empty();
         let picture = cx.guide || want_picture || !screen.rich();
         want_picture = false;
+        let at = history.len();
         let shot = cx.log.save(format!("{:03}-turn{turn}.jpg", cx.req), &jpeg);
         let done_so_far = if history.is_empty() { String::new() } else { format!("\nAlready done:\n{}", history.join("\n")) };
         cx.turns = turn as u32;
         let earlier = cx.context().map_or(String::new(), |c| format!("\nTheir earlier requests (oldest first), for what this one leaves out:\n{c}"));
-        let words = if cx.request.is_empty() || cx.request == said { String::new() } else { format!("\nTheir own words: \"{}\"", cx.request) };
-        let user = format!("Request: {said}{words}{earlier}{done_so_far}{}", cx.memory.hints(said)) + &if listed { format!("\n\n{}", screen.listing()) } else { String::new() };
+        let words = if cx.request.is_empty() || cx.request == said { String::new() } else { format!("\n(understood as: {said})") };
+        let user = format!("Request: {}{words}{earlier}{done_so_far}{}", if words.is_empty() { said } else { &cx.request }, cx.memory.hints(said)) + &if listed { format!("\n\n{}", screen.listing()) } else { String::new() };
         let (tx, mut rx) = unbounded_channel();
         let t_turn = Instant::now();
         let system = if cx.guide { guide_prompt(spec.coords, w, h) } else { system_prompt(spec.coords, w, h, &cx.browser, listed, picture) };
         let stream = client.chat_stream(&spec, &system, &user, picture.then_some(&jpeg[..]), Some(tx));
         let exec = async {
-            let (mut n, mut summary, mut stopped, mut interrupted, mut this_turn, mut see) = (0, None, false, false, Vec::new(), false);
+            let (mut n, mut summary, mut stopped, mut interrupted, mut this_turn, mut see) = (0, None, false, false, Vec::<String>::new(), false);
             enum Next {
                 Line(String),
                 Event(Event),
@@ -557,6 +565,11 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, mut h
                     _ => {}
                 }
                 if let Cmd::Done(s) = &cmd {
+                    // Said before seeing what its presses did ("Next" pressed, two pages to go): look first.
+                    if cx.live && this_turn.iter().any(|s| pressed(s)) {
+                        println!("  checking the screen before calling it done");
+                        break;
+                    }
                     println!("  done: {s}   (+{} since you finished)", ms(t0.elapsed()));
                     summary = Some(s.clone());
                     break;
@@ -612,12 +625,19 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, mut h
         if !cx.live {
             return Ok(("dry_run", String::new()));
         }
+        // What each screen said, so facts from a page left behind aren't lost when the model takes no notes.
+        let saw = screen.gist();
+        if !saw.is_empty() && !history.contains(&saw) {
+            history.insert(at, saw);
+        }
         if see && !picture {
             want_picture = true;
             continue;
         }
         let no_coords = |v: &Vec<String>| v.iter().map(|s| crate::agent::memory::strip_coords(s)).collect::<Vec<_>>();
-        let again = n > 0 && no_coords(&this_turn) == no_coords(&last_turn);
+        let state = (screen.listing(), no_coords(&this_turn));
+        let again = n > 0 && (no_coords(&this_turn) == no_coords(&last_turn) || (listed && tried.contains(&state)));
+        tried.push(state);
         if n == 0 || again {
             if stuck {
                 println!("  stopped: {}", if again { "the same steps again, they are not working" } else { "it had nothing more to try" });
@@ -626,12 +646,13 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, mut h
             // Once: a better model, with the picture, told that this didn't work.
             stuck = true;
             want_picture = true;
+            tried.clear();
             if spec.vendor == "openrouter" {
                 spec = Spec::parse(STRONGER)?;
             }
             println!("  stuck: trying once more with {}", spec.label());
             cx.log.event(cx.req, "stuck", json!({"turn": turn, "planner": spec.label()}));
-            history.push("FAILED: the last steps changed nothing on screen; look again and do something else".into());
+            history.push("FAILED: you are going in circles; these steps were already done and did not help. Do something you have not tried".into());
         }
         last_turn = this_turn;
         if let Some(why) = cx.settle(client, Duration::from_millis(250), Duration::from_millis(300), Duration::from_secs(3)).await {
@@ -729,7 +750,10 @@ pub async fn run(args: &[String]) -> Result<()> {
     // Names Whisper otherwise mishears ("DeepSeq", "deep-sick"), and a warm-up so the first request isn't slow.
     stt.prompt = Some("Open Chrome. Search for the latest DeepSeek model. Go to GitHub dot com. Open Brave. Scroll down. Press enter.".into());
     stt.transcribe(&vec![0.0; RATE])?;
-    println!("speech-to-text: local whisper {whisper} ({}), loaded in {}", if cfg!(feature = "gpu") { "GPU" } else { "CPU" }, ms(t));
+    println!("speech-to-text: local whisper {whisper} ({}), loaded in {}", if stt.on_gpu { "GPU" } else { "CPU" }, ms(t));
+    if cfg!(feature = "gpu") && !stt.on_gpu {
+        println!("the graphics memory is nearly full, so speech runs on the CPU (slower); close some apps and restart to use the GPU");
+    }
     let d = Desktop::start().await?;
     d.wait_frame(Duration::from_secs(5)).await?;
     let client = Client::new()?;
@@ -743,7 +767,7 @@ pub async fn run(args: &[String]) -> Result<()> {
     log.event(
         0,
         "session",
-        json!({"planner": spec.label(), "understand": crate::agent::understand::MODEL, "coords": format!("{:?}", spec.coords), "whisper": whisper, "gpu": cfg!(feature = "gpu"),
+        json!({"planner": spec.label(), "understand": crate::agent::understand::MODEL, "coords": format!("{:?}", spec.coords), "whisper": whisper, "gpu": stt.on_gpu,
                "live": live, "screen": [d.logical.0, d.logical.1], "end_silence_ms": END_SILENCE_MS, "version": env!("CARGO_PKG_VERSION")}),
     );
     crate::app::settings::LIVE.store(live, Ordering::Relaxed);

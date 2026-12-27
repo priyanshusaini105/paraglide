@@ -1,0 +1,8 @@
+<!doctype html><title>Laptop shop</title><div id=v></div><script>
+// The facts that decide (memory, stock) are only on each laptop's own page.
+const L=[["Aero 13",899,"8 GB","in stock"],["Nimbus 14",949,"16 GB","sold out"],["Falcon 15",1049,"16 GB","in stock"],["Terra 14",1199,"32 GB","in stock"],["Pico 11",499,"4 GB","in stock"]];
+function show(){const h=location.hash.slice(1),v=document.getElementById('v');
+if(h==='cart'){v.innerHTML='<h1>Cart</h1><p>RESULT cart: '+cart+'</p><a href="#">All laptops</a>';return}
+const l=L[h];v.innerHTML=l?`<h1>${l[0]}</h1><p>Price: $${l[1]}</p><p>Memory: ${l[2]}</p><p>Availability: ${l[3]}</p><button onclick="cart='${l[0]}';location.hash='cart'">Add to cart</button> <a href="#">All laptops</a>`:
+'<h1>Laptops</h1>'+L.map((l,i)=>`<p><a href="#${i}">${l[0]}</a> $${l[1]}</p>`).join('')}
+let cart='';onhashchange=show;show()</script>

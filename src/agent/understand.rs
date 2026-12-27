@@ -36,6 +36,8 @@ Rules:\n\
 - Do what you can without seeing the screen first, then look if more is needed. Two lines:\n\
   open \"https://www.youtube.com\"\n\
   look \"play some lo-fi music\"\n\
+- When the window in front of them fits the request (a trip form and \"book a trip\", a shop page and\n\
+  \"put the cheapest in the cart\"), work there: only look, don't open or search anything.\n\
 - If they want an answer, a result or a comparison, search and then look to read it and report back.\n\
 - A search holds only what to search for: \"search on google for deepseek\" -> search \"deepseek\".\n\
 - Websites get their real URL: \"artificial analysis\" -> open \"https://artificialanalysis.ai\".\n\
@@ -96,7 +98,9 @@ pub const FALLBACK: &str = "openrouter:google/gemini-3.5-flash-lite";
 
 /// Understand one utterance. Owned arguments so it can run in the background while you talk.
 pub async fn understand(client: Client, said: String, browser: String, previous: Option<String>) -> Result<Understood> {
-    let user = user_prompt(&said, &browser, previous.as_deref());
+    // "Book a trip to Lisbon" with a trip form open means that form, not a travel site.
+    let front = crate::platform::elements::snapshot().await.map(|s| s.window).unwrap_or_default();
+    let user = user_prompt(&said, &browser, &front, previous.as_deref());
     let mut last_err = None;
     // PARAGLIDE_UNDERSTAND=vendor:model uses another model for this, for example a local one.
     let own = std::env::var("PARAGLIDE_UNDERSTAND").ok().filter(|m| !m.trim().is_empty());
@@ -114,13 +118,14 @@ pub fn language() -> String {
     crate::app::settings::language()
 }
 
-pub fn user_prompt(said: &str, browser: &str, previous: Option<&str>) -> String {
+pub fn user_prompt(said: &str, browser: &str, front: &str, previous: Option<&str>) -> String {
     let prev = previous.map_or(String::new(), |p| format!("Their recent requests, oldest first, and what came of them:\n{p}\n"));
     let lang = match language().as_str() {
         "en" => String::new(),
         l => format!("They may speak in another language ({l}): write commands and look goals in English, and text to type in their words.\n"),
     };
-    format!("The browser is {browser}.\n{lang}{prev}They said: {said}")
+    let front = if front.is_empty() { String::new() } else { format!("In front of them now: the window {front:?}\n") };
+    format!("The browser is {browser}.\n{front}{lang}{prev}They said: {said}")
 }
 
 /// `understand-bench [--models a,b]`: score models on bench/understand.json (accuracy and time to first line).
@@ -141,7 +146,7 @@ pub async fn bench(args: &[String]) -> Result<()> {
         let t_all = Instant::now();
         for c in &cases {
             let said = c["said"].as_str().context("said")?;
-            let user = user_prompt(said, "Brave", c["context"].as_str());
+            let user = user_prompt(said, "Brave", c["front"].as_str().unwrap_or_default(), c["context"].as_str());
             let s = match client.chat_stream(&spec, SYSTEM, &user, None, None).await {
                 Ok(s) => s,
                 Err(e) => {
@@ -205,6 +210,7 @@ fn check(u: &Understood, want: &Value) -> bool {
             "type" => cmds().any(|c| matches!(c, Cmd::Type(t) if norm(t) == norm(s))),
             "scroll" => cmds().any(|c| matches!(c, Cmd::Scroll(n) if (*n > 0) == (s == "down"))),
             "any_of" => v.as_array().unwrap().iter().any(|o| cmds().any(|c| line(c) == o.as_str().unwrap_or_default())),
+            "first" => cmds().next().is_some_and(|c| line(c) == s),
             "risky" => u.cmds.iter().any(|(_, r)| *r),
             "instead" => u.instead == v.as_bool().unwrap_or(true),
             _ => false,

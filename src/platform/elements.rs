@@ -38,6 +38,12 @@ const MAX_ITEMS: usize = 120;
 const MAX_TEXT: usize = 3500;
 
 impl Screen {
+    /// A line about it to remember: the window and the start of its text.
+    pub fn gist(&self) -> String {
+        let text = self.text.join(" / ");
+        if text.is_empty() { String::new() } else { format!("(saw \"{}\": {})", self.window, short(&text, 300)) }
+    }
+
     /// The list the model reads: `[3] button "Find trips"`, then the text on screen.
     pub fn listing(&self) -> String {
         let mut out = format!("Window in front: \"{}\"\nElements (use by number):\n", self.window);
