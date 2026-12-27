@@ -10,6 +10,13 @@ cargo test --release                       # unit tests (add --no-default-featur
 cargo run --release -- ui                  # the window, dry-run: shows what it would do
 ```
 
+Whole tasks, for real, on local test pages (it clicks and types, so use a spare or test desktop):
+
+```sh
+python3 bench/tasks/run.py default --open "brave --force-renderer-accessibility"   # add --routines for routines
+python3 bench/tasks/safety.py "brave --force-renderer-accessibility"               # approvals and stop
+```
+
 Linux build needs: `pkg-config clang cmake` and the PipeWire, GTK 3 and WebKitGTK 4.1 development
 packages (see `.github/workflows/ci.yml` for the exact Ubuntu list).
 
@@ -25,10 +32,11 @@ src/
     commands.rs     the command lines and the risk check
     prompts.rs      what the screen agent is told
     memory.rs       learned replays
+    routines.rs     saved tasks with inputs
     verify.rs       "did it work?"
   voice/          mic, voice activity, spoken replies; stt.rs is Whisper
-  platform/       screen, mouse and keys: linux.rs (portal), windows.rs
-  app/            the window (ui.html), pointer (cursor.html), settings, doctor
+  platform/       screen, mouse and keys: linux.rs (portal), windows.rs; elements.rs reads named elements
+  app/            window (ui.html), bar (bar.html), notes (ink.html), pointer (cursor.html), settings, doctor, MCP
   llm.rs          model providers
   bench/          the measurements behind bench/RESULTS.md
 ```

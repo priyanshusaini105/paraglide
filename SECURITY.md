@@ -19,10 +19,15 @@ Especially interested in:
 ## How it protects you today
 
 - **Risky steps ask first**: a keyword list (send, delete, pay, sudo, ...), the model's own `RISKY`
-  flag, and any Enter or Send while the request is about messaging someone.
+  flag, and any Enter or Send while the request is about messaging someone. A "no" holds for the rest
+  of the task. Saved routines ask again every time.
+- **Other programs can't approve**: `paraglide mcp` talks to the app over a port on this computer only,
+  with a random token in a file only you can read (`control.json`). It can start and stop tasks, but only
+  you can allow a risky step, and countdowns and "don't ask again" don't apply to its requests. Any
+  program running as you can read that file, so it is no barrier against malware on your account.
 - **Kill switch**: moving the mouse into any screen corner stops the current request.
-- **Limits**: at most 5 model turns, 6 commands per turn and 60 seconds per request; a turn that
-  repeats the last one stops it.
+- **Limits**: at most 40 model turns, 12 commands per turn and 10 minutes per request; going in circles
+  stops it.
 - **Dry-run by default**: nothing is clicked unless you pass `--live`.
 - **Local data stays local**: logs, audio and screenshots are written under
   `~/.local/state/paraglide/` and never uploaded by Paraglide. Screenshots and your request are

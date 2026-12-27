@@ -407,7 +407,7 @@ mod imp {
             "check box" | "check menu item" => "checkbox",
             "radio button" | "radio menu item" => "radio",
             "link" => "link",
-            "entry" | "text" | "spin button" => "field",
+            "entry" | "text" | "text box" | "spin button" => "field",
             "password text" => "password",
             "combo box" => "dropdown",
             "menu item" | "menu" => "option",
@@ -448,9 +448,7 @@ mod imp {
                     let mut notes = Vec::new();
                     if role == "field" {
                         let v = text_of(c, &h).await;
-                        if !v.trim().is_empty() {
-                            notes.push(format!("holds '{}'", super::short(&v, 80)));
-                        }
+                        notes.push(if v.trim().is_empty() { "empty".into() } else { format!("holds '{}'", super::short(&v, 80)) });
                     }
                     for (bit, word) in [(CHECKED, "checked"), (SELECTED, "selected"), (EXPANDED, "expanded"), (FOCUSED, "focused")] {
                         if on(bit) {

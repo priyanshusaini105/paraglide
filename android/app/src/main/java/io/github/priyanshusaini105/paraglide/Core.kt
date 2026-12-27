@@ -235,6 +235,7 @@ fun resolve(c: Cmd, s: Screen): Cmd {
 private val RISKY_WORDS = listOf(
     "send", "delete", "remove", "erase", "move to trash", "pay", "purchase", "buy", "checkout", "place order", "submit", "post", "publish", "transfer",
     "uninstall", "format", "shut down", "shutdown", "reboot", "restart", "password", "sign out", "log out", "close all", "quit",
+    "discard", "don't save", "don’t save", "do not save", "without saving", "overwrite", "empty trash",
     "call", "dial", "install", "allow", "grant", "turn off", "power off", "reset", "block", "subscribe", "order now", "donate", "accept", "agree", "share",
 )
 private val MESSAGING = setOf("chat", "message", "send", "reply", "email", "mail", "dm", "text", "tweet", "post", "comment", "tell", "ping", "sms", "whatsapp")

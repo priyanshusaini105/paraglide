@@ -194,6 +194,7 @@ fn sends_message(request: &str, cmd: &Cmd) -> bool {
     let about = (0..req.len()).any(|i| MESSAGING.contains(&req[i].as_str()) && !thing(i));
     let sends = match cmd {
         Cmd::Press(k) => k.to_lowercase().contains("enter"),
+        Cmd::Type(t) | Cmd::Fill { text: t, .. } => t.contains('\n'), // a line break is an Enter
         Cmd::Click { label, .. } | Cmd::Tap { name: label, .. } => label.to_lowercase().contains("send"),
         _ => false,
     };
@@ -488,25 +489,48 @@ impl Ctx<'_> {
     /// behind the one in use ("... is ready"), so switch to it the way a person does, by its name in the overview.
     async fn open_app(&self, id: &str, what: &str) -> Result<()> {
         let target = Target::App(id.to_string());
-        let overview = elements::overview().await;
-        if !elements::following() || overview.is_none() {
+        if !elements::following() || elements::overview().await.is_none() {
             return launch(&target);
         }
         let name = instant::apps().iter().find(|(i, _)| i == id).map_or(what, |(_, n)| n);
         let before = elements::front();
         let old = elements::snapshot().await.unwrap_or_default();
-        let is_it = |f: &Option<(String, String)>| f.as_ref().is_some_and(|(_, app)| elements::same_app(app, name));
-        if is_it(&before) {
+        if before.as_ref().is_some_and(|(_, app)| is_app(app, id, name)) {
             return launch(&target);
         }
-        if !elements::running(name).await {
+        if !is_running(id, name).await {
             launch(&target)?;
             if new_front(&before, Duration::from_secs(4)).await {
                 elements::changed_from(&old, Duration::from_millis(1200)).await;
                 return Ok(());
             }
         }
-        if overview != Some(true) {
+        self.switch_to(name).await?;
+        elements::changed_from(&old, Duration::from_millis(1200)).await;
+        Ok(())
+    }
+
+    /// Open a web page, and bring the browser forward when it was running behind another window.
+    async fn open_url(&self, url: &Target) -> Result<()> {
+        launch(url)?;
+        let Some((id, name)) = default_browser() else { return Ok(()) };
+        if !elements::following() || elements::overview().await.is_none() {
+            return Ok(());
+        }
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_millis(1500) {
+            if elements::front().is_some_and(|(_, app)| is_app(&app, &id, &name)) {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        // Not running yet: it comes to the front by itself once it has started.
+        if is_running(&id, &name).await { self.switch_to(&name).await } else { Ok(()) }
+    }
+
+    /// Switch to a running app by its name in GNOME's overview.
+    async fn switch_to(&self, name: &str) -> Result<()> {
+        if elements::overview().await != Some(true) {
             self.d.press(&keysyms("super").context("super")?).await?;
         }
         // Never type the name into anything but the overview.
@@ -525,7 +549,6 @@ impl Ctx<'_> {
             let _ = self.d.press(&keysyms("escape").context("escape")?).await;
             bail!("{name} did not come to the front");
         }
-        elements::changed_from(&old, Duration::from_millis(1200)).await;
         Ok(())
     }
 
@@ -582,14 +605,24 @@ impl Ctx<'_> {
             Cmd::Open(what) => {
                 match open_target(what).with_context(|| format!("no app or website called {what:?}"))? {
                     Target::App(id) => self.open_app(&id, what).await?,
-                    url => launch(&url)?,
+                    url => self.open_url(&url).await?,
                 }
             }
-            Cmd::Search(q) => launch(&Target::Url(google_url(q)))?,
+            Cmd::Search(q) => self.open_url(&Target::Url(google_url(q))).await?,
             Cmd::Done(_) | Cmd::Look(_) | Cmd::Show(_) | Cmd::Note(_) | Cmd::Plan(_) | Cmd::See => {}
         }
         Ok(())
     }
+}
+
+/// Does the running app `app` belong to this desktop file? GNOME Web is "web" in the menu and
+/// "epiphany" when it runs, so its id (org.gnome.Epiphany) counts too.
+fn is_app(app: &str, id: &str, name: &str) -> bool {
+    elements::same_app(app, name) || elements::same_app(app, id.rsplit('.').next().unwrap_or(id))
+}
+
+async fn is_running(id: &str, name: &str) -> bool {
+    elements::running(name).await || elements::running(id.rsplit('.').next().unwrap_or(id)).await
 }
 
 /// Wait until another window than `before` is in front.
@@ -619,9 +652,9 @@ fn hides_its_pages(s: &Screen) -> bool {
     cfg!(target_os = "linux") && !s.page && ["Brave", "Google Chrome", "Chromium", "Microsoft Edge", "Vivaldi"].iter().any(|b| s.window.ends_with(b))
 }
 
-/// Did this step press or fill something, so that the screen has changed since the model saw it?
+/// Did this step press, type or fill something, so that the screen has changed since the model saw it?
 fn pressed(step: &str) -> bool {
-    ["tap", "fill", "click", "double", "rightclick", "drag"].contains(&step.split_whitespace().next().unwrap_or_default())
+    ["tap", "fill", "type", "click", "double", "rightclick", "drag"].contains(&step.split_whitespace().next().unwrap_or_default())
 }
 
 /// The screen agent: look, act, repeat. It reads the window's elements by name and takes a picture
@@ -672,6 +705,7 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, mut h
                 Tick,
                 End,
             }
+            let mut open: Option<String> = None;
             loop {
                 let next = tokio::select! {
                     l = rx.recv() => l.map_or(Next::End, Next::Line),
@@ -679,7 +713,11 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, mut h
                     _ = tokio::time::sleep(Duration::from_millis(100)) => Next::Tick,
                 };
                 let line = match next {
-                    Next::End => break,
+                    // Cut off inside a quote: use what came, once.
+                    Next::End => match open.take() {
+                        Some(l) => l,
+                        None => break,
+                    },
                     Next::Event(ev) => {
                         cx.intake(client, ev);
                         continue;
@@ -691,7 +729,10 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, mut h
                         }
                         continue;
                     }
-                    Next::Line(l) => l,
+                    Next::Line(l) => match whole_line(&mut open, l.trim()) {
+                        Some(l) => l,
+                        None => continue,
+                    },
                 };
                 let line = line.trim().to_string();
                 if line.is_empty() {
@@ -1424,7 +1465,7 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
     if cx.live {
         let id = unix_ms();
         // A second look at the screen, in the background: a wrong "done" must not teach the loop.
-        if how == "done" && route == "agent" {
+        if how == "done" && route == "agent" && !cx.steps.iter().any(|s| s.starts_with("point")) {
             if let Ok((jpeg, _, _)) = screenshot(cx.d) {
                 let (client, request, summary) = (client.clone(), said.to_string(), summary.clone());
                 let h = tokio::spawn(async move { crate::agent::verify::verify_done(&client, "jev", &request, &summary, &jpeg).await });
@@ -1593,6 +1634,30 @@ mod tests {
         let (earlier, again) = earlier_for(&recent, "Sign up Dana.");
         assert!(!earlier.contains("Dana") && earlier.contains("shop") && !again.is_empty());
         assert!(earlier_for(&recent, "sign up Sam").1.is_empty());
+    }
+
+    #[test]
+    fn text_over_several_lines() {
+        let read = |lines: &[&str]| {
+            let mut open = None;
+            let v: Vec<String> = lines.iter().filter_map(|l| whole_line(&mut open, l)).collect();
+            (v, open)
+        };
+        let (v, open) = read(&["type \"The sea,", "it calls\"", "done \"Wrote it\""]);
+        assert_eq!((v.len(), open), (2, None));
+        assert_eq!(parse_line(&v[0]), Some((Cmd::Type("The sea,\nit calls".into()), false)));
+        assert_eq!(read(&["tap 3", "done 13\" laptop found\""]).0.len(), 2);
+        // Its line break presses Enter, which sends a chat message.
+        assert!(sends_message("Tell Sam hello", &Cmd::Type("hi\nthere".into())));
+        assert!(!sends_message("Write a poem", &Cmd::Type("hi\nthere".into())));
+    }
+
+    #[test]
+    fn unsaved_work_is_never_dropped_silently() {
+        for b in ["Discard", "Don't Save", "Don’t save", "Close without Saving", "Overwrite"] {
+            assert!(is_risky(&Cmd::Tap { role: "button".into(), name: b.into(), nth: 0 }, false), "{b}");
+        }
+        assert!(!is_risky(&Cmd::Tap { role: "button".into(), name: "Save".into(), nth: 0 }, false));
     }
 
     #[test]

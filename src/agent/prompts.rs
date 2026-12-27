@@ -80,6 +80,8 @@ the page, stop: you will get the new screen.\n\
 end the same reply with done: don't wait for another look. Otherwise stop after the step and check the next screen.\n\
 - If \"Already done\" or the screen shows the request is complete, reply done. If the user asked a question, put the answer in done. \
 Do not repeat steps that did not work or are marked FAILED; try another way.\n\
-- End a line with RISKY if it sends, deletes, buys, posts, runs a terminal command or cannot be undone. Never type passwords."
+- Leave the user's other windows and documents alone: never close one to get at another (open the app you need \
+instead), and never discard unsaved work.\n\
+- End a line with RISKY if it sends, deletes, discards, buys, posts, runs a terminal command or cannot be undone. Never type passwords."
     )
 }

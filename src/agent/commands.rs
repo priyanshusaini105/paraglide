@@ -7,6 +7,8 @@ pub(crate) const RISKY_WORDS: &[&str] = &[
     "send", "delete", "remove", "erase", "move to trash", "pay", "purchase", "buy", "checkout", "place order",
     "submit", "post", "publish", "transfer", "uninstall", "format", "shut down", "shutdown", "reboot", "restart",
     "sudo", "rm ", "password", "sign out", "log out", "close all", "quit",
+    // Unsaved work: the buttons of "Save changes?" dialogs.
+    "discard", "don't save", "don’t save", "do not save", "without saving", "overwrite", "reset", "empty trash",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -70,6 +72,22 @@ pub(crate) fn scroll_steps(words: &[&str]) -> Option<i32> {
     };
     // Wheel clicks, not pixels: the model sometimes asks for "scroll down 300".
     Some(dir * words.get(2).and_then(|n| n.parse::<i32>().ok()).unwrap_or(5).clamp(1, 15))
+}
+
+/// The planner's reply comes line by line, but quoted text can span lines (a poem, an address): hold a
+/// line whose quote is still open and join the next ones to it. Gives back a whole command, or None.
+pub(crate) fn whole_line(open: &mut Option<String>, line: &str) -> Option<String> {
+    let closed = |l: &str| l.trim_end().trim_end_matches("RISKY").trim_end().ends_with('"');
+    let joined = match open.take() {
+        Some(o) => format!("{o}\n{}", line.trim()),
+        None if line.matches('"').count() == 1 && !closed(line) && ["type", "fill", "done", "note"].contains(&line.split_whitespace().next()?) => line.to_string(),
+        None => return Some(line.to_string()),
+    };
+    if joined.contains('\n') && closed(&joined) {
+        return Some(joined);
+    }
+    *open = Some(joined);
+    None
 }
 
 /// One line of the planner's reply. Returns the command and the model's own RISKY flag.
