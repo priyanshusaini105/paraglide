@@ -12,6 +12,8 @@ pub enum Click {
 }
 use std::time::Instant;
 
+pub mod elements;
+
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(windows)]

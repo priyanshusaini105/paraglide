@@ -38,6 +38,7 @@ async fn main() -> Result<()> {
         Some("portal") => platform::linux::selftest(&args[1..]).await,
         Some("accuracy") => accuracy::run(&args[1..]).await,
         Some("latency") => latency::run(&args[1..]).await,
+        Some("elements") => platform::elements::cli(&args[1..]).await,
         Some("run") => agent::run(&args[1..]).await,
         Some("stats") => agent::memory::stats(),
         Some("doctor") => app::doctor::run().await,
