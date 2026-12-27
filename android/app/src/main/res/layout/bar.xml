@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bar"
+    android:gravity="end"
+    android:orientation="vertical"
+    android:padding="4dp">
+
+    <TextView android:id="@+id/status" android:layout_width="wrap_content" android:layout_height="wrap_content" android:accessibilityLiveRegion="polite" android:ellipsize="end" android:maxWidth="260dp" android:maxLines="8" android:padding="8dp" android:textColor="?android:attr/textColorPrimary" />
+    <Button android:id="@+id/yes" style="?android:attr/buttonBarButtonStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/yes" />
+    <Button android:id="@+id/no" style="?android:attr/buttonBarButtonStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/no" />
+    <Button android:id="@+id/stop" style="?android:attr/buttonBarButtonStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/stop" />
+    <ImageButton android:id="@+id/mic" android:layout_width="48dp" android:layout_height="48dp" android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="@string/mic" android:src="@drawable/mic" />
+</LinearLayout>
