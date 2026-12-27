@@ -46,9 +46,17 @@ impl Screen {
 
     /// The list the model reads: `[3] button "Find trips"`, then the text on screen.
     pub fn listing(&self) -> String {
+        self.listing_after(&[])
+    }
+
+    /// The same, with the links these steps already opened marked, so no page is visited twice by mistake.
+    pub fn listing_after(&self, steps: &[String]) -> String {
         let mut out = format!("Window in front: \"{}\"\nElements (use by number):\n", self.window);
         for (i, e) in self.items.iter().take(MAX_ITEMS).enumerate() {
-            let note = if e.note.is_empty() { String::new() } else { format!(" ({})", e.note) };
+            let mut note = if e.note.is_empty() { String::new() } else { format!(" ({})", e.note) };
+            if e.role == "link" && !e.name.is_empty() && steps.iter().any(|s| s.starts_with(&format!("tap link \"{}\"", e.name))) {
+                note += " (you opened this already)";
+            }
             out += &format!("[{}] {} \"{}\"{note}\n", i + 1, e.role, short(&e.name, 90));
         }
         if self.items.len() > MAX_ITEMS {
@@ -120,6 +128,20 @@ pub async fn snapshot() -> Result<Screen> {
     Ok(s)
 }
 
+/// After a press: wait for the list to become something other than `old`, and to hold still. Apps
+/// publish a new page to it a moment after they draw it. Gives up after `max` (nothing changed).
+pub async fn changed_from(old: &Screen, max: Duration) {
+    let (t, old, mut last) = (Instant::now(), old.listing(), String::new());
+    while t.elapsed() < max {
+        let now = snapshot().await.map(|s| s.listing()).unwrap_or_default();
+        if now != old && now == last {
+            return;
+        }
+        last = now;
+        tokio::time::sleep(Duration::from_millis(60)).await;
+    }
+}
+
 /// Find an element again right before using it, waiting up to `wait` for it to show up.
 pub async fn find(role: &str, name: &str, nth: usize, wait: Duration) -> Result<Element> {
     let t = Instant::now();
@@ -150,6 +172,26 @@ pub async fn fill(e: &Element, text: &str) -> Result<bool> {
         bail!("passwords are yours to type");
     }
     imp::fill(&e.handle, text).await
+}
+
+/// Wait until typed text has arrived in the field: keys land after the call that sends them, and the
+/// next press would take the focus and lose the rest. False: it isn't there after a second.
+/// (A field that reformats what you type, like a phone number, counts as soon as it stops changing.)
+pub async fn arrived(e: &Element, text: &str) -> bool {
+    let want: String = text.trim().chars().take(200).collect();
+    let (t, mut last) = (Instant::now(), String::new());
+    while t.elapsed() < Duration::from_secs(1) {
+        let now = imp::holds(&e.handle).await;
+        if now.trim() == want {
+            return true;
+        }
+        if !now.is_empty() && now == last && t.elapsed() > Duration::from_millis(500) {
+            return now.chars().count() >= want.chars().count();
+        }
+        last = now;
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    false
 }
 
 #[cfg(target_os = "linux")]
@@ -362,6 +404,13 @@ mod imp {
         call::<bool, _>(c, h, "org.a11y.atspi.Component", "GrabFocus", &()).await.unwrap_or(false)
     }
 
+    pub async fn holds(h: &Handle) -> String {
+        match bus().await {
+            Ok(c) => text_of(&c, h).await,
+            Err(_) => String::new(),
+        }
+    }
+
     pub async fn fill(h: &Handle, text: &str) -> Result<bool> {
         let c = bus().await?;
         let focused = focus(&c, h).await;
@@ -382,6 +431,9 @@ mod imp {
     }
     pub async fn press(_: &Handle) -> anyhow::Result<Pressed> {
         anyhow::bail!("not on this system yet")
+    }
+    pub async fn holds(_: &Handle) -> String {
+        String::new()
     }
     pub async fn fill(_: &Handle, _: &str) -> anyhow::Result<bool> {
         anyhow::bail!("not on this system yet")

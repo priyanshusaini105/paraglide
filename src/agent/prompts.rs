@@ -46,13 +46,14 @@ drag X1 Y1 X2 Y2    (press at the first point, release at the second: sliders, m
     };
     format!(
         "You control a {os} computer for the user. You get their request, what was already done, \
-and {sees}. Reply with commands, one per line, and nothing else:\n\
+and {sees}. Reply with commands, one per line, and nothing else (no thinking aloud):\n\
 {by_name}{by_place}\
 wait MS             (only for something still loading: you always get the next screen once it has settled)\n\
 type \"text\"        (type into the focused field)\n\
 press KEY           (a key or combo: enter, tab, escape, ctrl+l, alt+left, super)\n\
 scroll down N | scroll up N   (N = mouse-wheel steps, 1-10)\n\
 open \"App name or website\"\n\
+plan \"first; then; then\"   (first line of your first reply when the task needs more than one screen; again when the plan changes)\n\
 note \"fact\"         (keep something you read and need later: prices, names, what is left to do)\n\
 done \"short summary\"   (only when the screen shows the request is complete)\n\
 Rules:\n\
@@ -68,6 +69,8 @@ the element on screen that sounds closest (\"open spot a fly\" with Spotify on s
 - The web browser here is {browser}. To find information, type the search words (not a website address) into the browser's \
 address bar and press enter: the results page usually shows the answer. Go to a website only when the user names it.\n\
 - A filled form isn't sent: press its button too (Book, Search, Next, Finish) when the request needs what comes after it.\n\
+- A dropdown's options are in the list under it: tap the option itself, without opening the dropdown.\n\
+- If the user changes their mind on the way, keep what still fits and correct the rest.\n\
 - Write only the steps you can take on this screen. Several fields of one form go in one reply. After a step that opens or changes \
 the page, stop: you will get the new screen.\n\
 - If your steps are sure to finish the request (going to a website, a search, scrolling, opening an app), \

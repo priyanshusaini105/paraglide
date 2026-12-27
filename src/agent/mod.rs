@@ -40,8 +40,12 @@ const MAX_COMMANDS: usize = 12; // per turn: a whole form at once
 const MAX_TIME: Duration = Duration::from_secs(600);
 /// Takes over once when the usual planner is stuck: 100% of clicks right in bench/RESULTS.md, but slower.
 const STRONGER: &str = "openrouter:anthropic/claude-haiku-5.5";
+/// Reads the element list: the cheapest that does the tasks in bench/tasks.
+const PLANNER: &str = "openrouter:deepseek/deepseek-v4.1-flash-1214";
+/// Takes over for a turn that needs the picture: clicking by position takes better eyes.
+const SEER: &str = STRONGER;
 /// How long a step by name waits for its element to show up.
-const APPEAR: Duration = Duration::from_secs(4);
+const APPEAR: Duration = Duration::from_millis(2500);
 const MAX_EDGE: u32 = 1280;
 
 /// A point the planner gave, in the desktop's own coordinates, kept on screen.
@@ -155,6 +159,9 @@ struct Ctx<'a> {
     check: Option<(u64, String, tokio::task::JoinHandle<Result<(bool, Duration)>>)>,
     /// Speech heard while a request runs, already being understood, oldest first.
     ahead: Vec<Ahead>,
+    /// Typed lines taken in while something ran (their ids), and whether one changed the running request.
+    typed: u64,
+    changed: bool,
     /// The last request the screen agent finished and its steps: what "save this" saves.
     last_done: Option<(String, Vec<String>)>,
     /// You ticked "don't ask again this session": risky steps run without asking until restart.
@@ -222,20 +229,44 @@ impl Ctx<'_> {
         match event {
             Event::Spoken { id, audio, ended } if id != self.utt => match self.hear(&audio) {
                 Ok((text, raw, stt)) if !text.is_empty() => {
-                    let running = format!("- \"{}\": still running", self.request);
-                    let prev = Some(self.context().map_or(running.clone(), |c| format!("{c}\n{running}")));
-                    let (c, t, b) = (client.clone(), text.clone(), self.browser.clone());
-                    let task = Some(tokio::spawn(crate::agent::understand::understand(c, t, b, prev)));
-                    self.ahead.push(Ahead { id, task, understood: None, acted: false });
-                    self.pending.push_back(Event::Heard { id, text, raw, audio, ended, stt });
+                    self.heard_meanwhile(id, text, raw, audio, ended, stt, client);
                 }
                 Ok((_, raw, _)) => self.log.event(self.req, "ignored_noise", json!({"raw": raw})),
                 Err(_) => {}
             },
             Event::Typed(t) if t.trim().is_empty() => {}
             Event::Typed(t) if matches!(t.trim().to_lowercase().trim_end_matches(['.', '!']), "stop" | "cancel") => STOP.store(true, Ordering::Relaxed),
+            // Typed while it works counts like speech: it can stop or change what is running.
+            Event::Typed(text) => {
+                self.typed += 1;
+                self.heard_meanwhile((1 << 40) + self.typed, text.clone(), text, Vec::new(), Instant::now(), Duration::ZERO, client);
+            }
             other => self.pending.push_back(other),
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn heard_meanwhile(&mut self, id: u64, text: String, raw: String, audio: Vec<f32>, ended: Instant, stt: Duration, client: &Client) {
+        let running = format!("- \"{}\": still running", self.request);
+        let prev = Some(self.context().map_or(running.clone(), |c| format!("{c}\n{running}")));
+        let (c, t, b) = (client.clone(), text.clone(), self.browser.clone());
+        let task = Some(tokio::spawn(crate::agent::understand::understand(c, t, b, prev)));
+        self.ahead.push(Ahead { id, task, understood: None, acted: false });
+        self.pending.push_back(Event::Heard { id, text, raw, audio, ended, stt });
+    }
+
+    /// What interrupted the running task, when it changes the task rather than ending it: it is
+    /// taken out of the queue and becomes part of the request.
+    fn take_change(&mut self) -> Option<String> {
+        let a = self.ahead.iter().position(|a| a.acted && a.understood.as_ref().is_some_and(|u| u.instead && !u.stop))?;
+        let id = self.ahead.remove(a).id;
+        let p = self.pending.iter().position(|e| matches!(e, Event::Heard { id: i, .. } if *i == id))?;
+        let Some(Event::Heard { text, .. }) = self.pending.remove(p) else { return None };
+        println!("  changed on the way: {text:?}");
+        self.log.event(self.req, "changed", json!({"text": text}));
+        self.request = format!("{} -- then they said: {text}", self.request);
+        self.changed = true;
+        Some(text)
     }
 
     /// Did something said since this request started ask to stop it, or correct it? Then whatever
@@ -292,7 +323,6 @@ impl Ctx<'_> {
                 self.intake(client, ev);
             }
             if self.stop_asked().await {
-                println!("  stopped: you said stop or corrected it");
                 return Some("interrupted");
             }
             let f = *self.d.frames.lock().unwrap();
@@ -439,12 +469,18 @@ impl Ctx<'_> {
             Cmd::Fill { role, name, nth, text } => {
                 let e = elements::find(role, name, *nth, APPEAR).await?;
                 if !elements::fill(&e, text).await? {
-                    tokio::time::sleep(Duration::from_millis(60)).await; // the focus lands
-                    d.press(&keysyms("ctrl+a").context("ctrl+a")?).await?;
-                    match text.is_empty() {
-                        true => d.press(&keysyms("backspace").context("backspace")?).await?,
-                        false => d.type_text(text).await?,
+                    for _ in 0..2 {
+                        tokio::time::sleep(Duration::from_millis(60)).await; // the focus lands
+                        d.press(&keysyms("ctrl+a").context("ctrl+a")?).await?;
+                        match text.is_empty() {
+                            true => d.press(&keysyms("backspace").context("backspace")?).await?,
+                            false => d.type_text(text).await?,
+                        }
+                        if elements::arrived(&e, text).await {
+                            return Ok(());
+                        }
                     }
+                    bail!("the field \"{name}\" doesn't hold the text after typing it");
                 }
             }
             Cmd::TapN(n) | Cmd::FillN(n, _) => bail!("there is no element {n}"),
@@ -455,7 +491,7 @@ impl Ctx<'_> {
                 launch(&open_target(what).with_context(|| format!("no app or website called {what:?}"))?)?;
             }
             Cmd::Search(q) => launch(&Target::Url(google_url(q)))?,
-            Cmd::Done(_) | Cmd::Look(_) | Cmd::Show(_) | Cmd::Note(_) | Cmd::See => {}
+            Cmd::Done(_) | Cmd::Look(_) | Cmd::Show(_) | Cmd::Note(_) | Cmd::Plan(_) | Cmd::See => {}
         }
         Ok(())
     }
@@ -474,8 +510,10 @@ fn pressed(step: &str) -> bool {
 /// only when that isn't enough. `history` is what was already done for this request.
 /// Returns how it ended (for the log) and the model's summary if any.
 async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, mut history: Vec<String>, t0: Instant) -> Result<(&'static str, String)> {
-    let mut spec = spec.clone();
+    let mut main = spec.clone();
     let (mut want_picture, mut stuck) = (false, false);
+    let mut plan = String::new();
+    let change = |t: String| format!("THE USER INTERRUPTED: \"{t}\". From here on do what they want now; undo what no longer fits.");
     // Every (screen, steps) so far: the same steps on the same screen go nowhere, however long the loop is.
     let mut tried: Vec<(String, Vec<String>)> = Vec::new();
     let mut last_turn: Vec<String> = Vec::new();
@@ -496,7 +534,9 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, mut h
         cx.turns = turn as u32;
         let earlier = cx.context().map_or(String::new(), |c| format!("\nTheir earlier requests (oldest first), for what this one leaves out:\n{c}"));
         let words = if cx.request.is_empty() || cx.request == said { String::new() } else { format!("\n(understood as: {said})") };
-        let user = format!("Request: {}{words}{earlier}{done_so_far}{}", if words.is_empty() { said } else { &cx.request }, cx.memory.hints(said)) + &if listed { format!("\n\n{}", screen.listing()) } else { String::new() };
+        let user = format!("Request: {}{words}{earlier}{done_so_far}{}", if words.is_empty() { said } else { &cx.request }, cx.memory.hints(said)) + &if listed { format!("\n\n{}", screen.listing_after(&history)) } else { String::new() };
+        let user = if plan.is_empty() { user } else { format!("{user}\n\nYour plan: {plan}") };
+        let spec = if picture && main.label() == PLANNER { Spec::parse(SEER)? } else { main.clone() };
         let (tx, mut rx) = unbounded_channel();
         let t_turn = Instant::now();
         let system = if cx.guide { guide_prompt(spec.coords, w, h) } else { system_prompt(spec.coords, w, h, &cx.browser, listed, picture) };
@@ -559,7 +599,15 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, mut h
                     Cmd::Note(t) => {
                         println!("  note: {t}");
                         cx.log.event(cx.req, "note", json!({"text": t}));
-                        history.push(line);
+                        history.push(line.clone());
+                        this_turn.push(line);
+                        n += 1; // it may be all this turn does; twice the same is going in circles
+                        continue;
+                    }
+                    Cmd::Plan(t) => {
+                        println!("  plan: {t}");
+                        cx.log.event(cx.req, "plan", json!({"text": t}));
+                        plan = t.clone();
                         continue;
                     }
                     _ => {}
@@ -616,6 +664,12 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, mut h
             return Ok(("kill_switch", String::new()));
         }
         if interrupted {
+            if let Some(t) = cx.take_change() {
+                history.push(change(t));
+                tried.clear();
+                last_turn.clear();
+                continue;
+            }
             println!("  stopped: you said stop or corrected it");
             return Ok(("interrupted", String::new()));
         }
@@ -636,7 +690,7 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, mut h
         }
         let no_coords = |v: &Vec<String>| v.iter().map(|s| crate::agent::memory::strip_coords(s)).collect::<Vec<_>>();
         let state = (screen.listing(), no_coords(&this_turn));
-        let again = n > 0 && (no_coords(&this_turn) == no_coords(&last_turn) || (listed && tried.contains(&state)));
+        let again = n > 0 && (no_coords(&this_turn) == no_coords(&last_turn) || (listed && tried.iter().filter(|t| **t == state).count() >= 2));
         tried.push(state);
         if n == 0 || again {
             if stuck {
@@ -647,16 +701,26 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, mut h
             stuck = true;
             want_picture = true;
             tried.clear();
-            if spec.vendor == "openrouter" {
-                spec = Spec::parse(STRONGER)?;
+            if main.vendor == "openrouter" {
+                main = Spec::parse(STRONGER)?;
             }
-            println!("  stuck: trying once more with {}", spec.label());
-            cx.log.event(cx.req, "stuck", json!({"turn": turn, "planner": spec.label()}));
+            println!("  stuck: trying once more with {}", main.label());
+            cx.log.event(cx.req, "stuck", json!({"turn": turn, "planner": main.label()}));
             history.push("FAILED: you are going in circles; these steps were already done and did not help. Do something you have not tried".into());
         }
+        let press = this_turn.iter().any(|s| pressed(s));
         last_turn = this_turn;
-        if let Some(why) = cx.settle(client, Duration::from_millis(250), Duration::from_millis(300), Duration::from_secs(3)).await {
+        if let Some(why) = cx.settle(client, Duration::from_millis(150), Duration::from_millis(180), Duration::from_secs(3)).await {
+            if let Some(t) = cx.take_change() {
+                history.push(change(t));
+                tried.clear();
+                last_turn.clear();
+                continue;
+            }
             return Ok((why, String::new()));
+        }
+        if listed && press {
+            elements::changed_from(&screen, Duration::from_millis(1200)).await;
         }
     }
     println!("  stopped: {turns} turns without done");
@@ -683,7 +747,7 @@ fn ends_before(events: &[Value], req: u64) -> Vec<String> {
 pub async fn agent_replay(args: &[String]) -> Result<()> {
     let [session, req, ..] = args else { bail!("usage: agent-replay SESSION REQ [--planner vendor:model]") };
     let req: u64 = req.parse()?;
-    let planner = args.iter().position(|a| a == "--planner").and_then(|i| args.get(i + 1)).map_or("openrouter:google/gemini-3.5-flash-lite", String::as_str);
+    let planner = args.iter().position(|a| a == "--planner").and_then(|i| args.get(i + 1)).map_or(SEER, String::as_str);
     let dir = state_dir().join("logs").join(session);
     let events: Vec<Value> = std::fs::read_to_string(dir.join("events.jsonl"))?.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
     let at = |ev: &str| events.iter().find(|e| e["req"] == req && e["event"] == ev);
@@ -724,7 +788,7 @@ pub async fn agent_replay(args: &[String]) -> Result<()> {
 
 pub async fn run(args: &[String]) -> Result<()> {
     let mut live = false;
-    let mut planner = "openrouter:google/gemini-3.5-flash-lite".to_string();
+    let mut planner = PLANNER.to_string();
     let mut whisper = "small".to_string();
     let mut i = 0;
     while i < args.len() {
@@ -841,6 +905,8 @@ pub async fn run(args: &[String]) -> Result<()> {
         check: None,
         ahead: Vec::new(),
         last_done: None,
+        typed: 0,
+        changed: false,
         allow_all: false,
     };
     // While you talk, the newest transcript is understood in the background (one call at a time),
@@ -1108,6 +1174,7 @@ fn joined(held: &Option<(String, Instant)>, heard: &str) -> String {
 /// for now) into direct commands, handing over to the screenshot agent at `look`.
 async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, understood: Option<Understood>, t0: Instant) -> Value {
     STOP.store(false, Ordering::Relaxed);
+    cx.changed = false;
     if let Some(name) = routines::save_request(said) {
         return save_last(cx, &name);
     }
@@ -1139,6 +1206,12 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
                 return json!({"how": "error", "summary": format!("could not understand it: {e:#}")});
             }
         },
+    };
+    // The same request again is a request, however well the last one went.
+    let u = if u.feedback.is_some() && cx.memory.rephrase_of_last(said, unix_ms()) {
+        Understood { cmds: vec![(Cmd::Look(said.to_string()), false)], ..Default::default() }
+    } else {
+        u
     };
     // "That's wrong" / "perfect" is a verdict on the previous request, not a command.
     if let Some(r) = u.feedback {
@@ -1183,7 +1256,10 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
     };
     println!("  total {}", ms(t0.elapsed()));
     let total_ms = t0.elapsed().as_millis() as u64;
-    let savable = cx.live && how == "done" && route == "agent" && routines::Routine::learn("", said, &cx.steps).is_ok();
+    // What it did answers the changed request, not the first words: remember it as that.
+    let whole = cx.request.clone();
+    let said = if cx.changed { whole.as_str() } else { said };
+    let savable = !cx.changed && cx.live && how == "done" && route == "agent" && routines::Routine::learn("", said, &cx.steps).is_ok();
     let outcome = json!({"request": said, "route": route, "how": how, "summary": summary, "total_ms": total_ms, "steps": cx.steps, "savable": savable});
     cx.log.event(cx.req, "end", outcome.clone());
     if savable {

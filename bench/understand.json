@@ -428,5 +428,31 @@
   "want": {
    "open_has": "github.com"
   }
+ },
+ {
+  "said": "actually make it Porto",
+  "context": "- \"book a trip to Lisbon\": still running",
+  "front": "Trip form - Brave",
+  "want": {
+   "instead": true,
+   "look_has": "porto"
+  }
+ },
+ {
+  "said": "and add a vegetarian meal",
+  "context": "- \"book a trip to Lisbon\": still running",
+  "front": "Trip form - Brave",
+  "want": {
+   "instead": true
+  }
+ },
+ {
+  "said": "turn the volume down",
+  "context": "- \"book a trip to Lisbon\": still running",
+  "front": "Trip form - Brave",
+  "want": {
+   "press": "volumedown",
+   "instead": false
+  }
  }
 ]

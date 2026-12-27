@@ -52,7 +52,8 @@ Rules:\n\
   open \"https://www.youtube.com/results?search_query=lofi+beats\"\n\
 - End a line with RISKY if it sends, posts, buys, deletes, closes unsaved work, shuts down or runs\n\
   terminal commands.\n\
-- If they correct or replace their previous request (\"no wait, Brave\", \"actually make it Chrome\"),\n\
+- If they correct or replace their previous request (\"no wait, Brave\", \"actually make it Chrome\"), or\n\
+  change or add a detail while it is still running (\"make it Porto\", \"and business class\"),\n\
   start with the line: instead\n\
   then the commands for the corrected request in full.\n\
 - Volume and media: use the media keys (\"volume down\" -> press volumedown, \"pause it\" -> press playpause).\n\

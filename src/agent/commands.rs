@@ -37,6 +37,8 @@ pub(crate) enum Cmd {
     FillN(usize, String),
     /// Something to remember for later steps (a price, a name): it isn't an action.
     Note(String),
+    /// How it will go about a longer task, kept in view on every turn. Not an action either.
+    Plan(String),
     /// The model needs the picture, not only the list.
     See,
     /// Guide mode: point at an element with a label, without clicking.
@@ -90,6 +92,8 @@ pub(crate) fn parse_line(line: &str) -> Option<(Cmd, bool)> {
         }
         "tap" => match words.get(1)?.trim_matches(['[', ']']).parse() {
             Ok(n) => Cmd::TapN(n),
+            // "tap dropdown 16": some models name the role as well.
+            Err(_) if !line.contains('"') => Cmd::TapN(words.get(2)?.trim_matches(['[', ']']).parse().ok()?),
             Err(_) => Cmd::Tap { role: words[1].to_string(), name: quoted(line)?, nth: nth(line) },
         },
         "fill" => match words.get(1)?.trim_matches(['[', ']']).parse() {
@@ -100,6 +104,7 @@ pub(crate) fn parse_line(line: &str) -> Option<(Cmd, bool)> {
                 Cmd::Fill { role: role.to_string(), name: target.split_once('"')?.1.to_string(), nth: n.parse::<usize>().ok()?.saturating_sub(1), text: text.strip_suffix('"').unwrap_or(text).to_string() }
             }
         },
+        "plan" => Cmd::Plan(rest(line)),
         "note" => Cmd::Note(rest(line)),
         "see" => Cmd::See,
         "drag" => {
@@ -191,6 +196,7 @@ pub(crate) fn step_line(cmd: &Cmd) -> String {
         Cmd::Fill { role, name, text, .. } => format!("fill {role} \"{name}\" = \"{text}\""),
         Cmd::TapN(n) => format!("tap {n}"),
         Cmd::FillN(n, t) => format!("fill {n} \"{t}\""),
+        Cmd::Plan(t) => format!("plan \"{t}\""),
         Cmd::Note(t) => format!("note \"{t}\""),
         Cmd::See => "see".into(),
         Cmd::Type(t) => format!("type \"{t}\""),
