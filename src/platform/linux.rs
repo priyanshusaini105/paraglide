@@ -117,6 +117,13 @@ impl Desktop {
                 eprintln!("pipewire: {e:#}");
             }
         });
+        // The compositor adds our pointer and keyboard on their first event, and apps miss what comes before
+        // they notice: the first click and the first words of a session were lost. A move by nothing and a
+        // tap of Shift wake both now.
+        rd.notify_pointer_motion(&session, 0.0, 0.0, Default::default()).await?;
+        for state in [KeyState::Pressed, KeyState::Released] {
+            rd.notify_keyboard_keysym(&session, 0xffe1, state, Default::default()).await?;
+        }
         Ok(Self { rd, session, node, logical, latest, frames, cursor, moved_to: Mutex::new((-1.0, -1.0)), moved_at: Mutex::new(Instant::now()) })
     }
 
@@ -195,6 +202,7 @@ impl Desktop {
 
     pub async fn click(&self, x: f64, y: f64, how: Click) -> Result<()> {
         self.move_to(x, y).await?;
+        tokio::time::sleep(Duration::from_millis(20)).await; // apps see the pointer arrive first
         let (button, times) = match how {
             Click::Left => (BTN_LEFT, 1),
             Click::Double => (BTN_LEFT, 2),
