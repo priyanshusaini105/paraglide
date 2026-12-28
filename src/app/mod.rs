@@ -126,6 +126,9 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
                         crate::app::bridge::ui_send(json!({"event": "routine_error", "error": format!("{e:#}")}));
                     }
                 }
+                Some("key_save" | "key_remove") => {
+                    std::thread::spawn(move || crate::app::settings::change_key(&msg));
+                }
                 Some("settings") => {
                     std::thread::spawn(move || crate::app::settings::apply(&msg));
                 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Settings checks an API key with the provider before saving it, says what you have spent, and can remove it.
+- A key saved in Settings now beats an older one in `.env`; before, `.env` won again after a restart (Linux).
+- Enter in the key field saves the key instead of closing Settings.
+
 ## v0.3.0
 
 **Finishes real tasks**

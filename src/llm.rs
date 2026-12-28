@@ -74,43 +74,70 @@ fn base_url(vendor: &str) -> Result<String> {
     .to_string())
 }
 
-/// Env var first (GROQ_API_KEY ...), then `secret-tool lookup service paraglide provider <vendor>`.
+/// The key for a provider: the one saved in Settings, else the env var (GROQ_API_KEY ..., or .env), else
+/// `secret-tool lookup service paraglide provider <vendor>`.
 pub fn key(vendor: &str) -> Result<String> {
-    let vendor = if vendor == "jev" { "openrouter" } else { vendor };
-    // Just pasted into the settings panel: the newest thing you told us.
-    if let Some(k) = pasted().lock().unwrap().iter().find(|(v, _)| v == vendor) {
-        return Ok(k.1.clone());
-    }
-    let var = format!("{}_API_KEY", vendor.to_uppercase());
-    if let Ok(k) = std::env::var(&var) {
-        if !k.is_empty() {
-            return Ok(k);
-        }
+    if let Some((k, _)) = find_key(vendor) {
+        return Ok(k);
     }
     if local(vendor) {
         return Ok("local".into());
     }
-    let out = std::process::Command::new("secret-tool")
-        .args(["lookup", "service", "paraglide", "provider", vendor])
-        .output();
-    match out {
-        Ok(o) if o.status.success() && !o.stdout.is_empty() => Ok(String::from_utf8(o.stdout)?.trim().to_string()),
-        _ if cfg!(windows) => bail!("no key for {vendor}: add {var}=... to the .env file next to paraglide.exe, or run  setx {var} \"your key\"  and start Paraglide again"),
-        _ => bail!(
-            "no key for {vendor}: add {var}=... to the .env file next to Paraglide, or store it once with\n  secret-tool store --label='Paraglide {vendor}' service paraglide provider {vendor}"
-        ),
-    }
+    let var = format!("{}_API_KEY", vendor.to_uppercase());
+    bail!("no key for {vendor}: paste it in Settings (the gear), or add {var}=... to the .env file next to Paraglide")
 }
 
+/// The key and where it comes from: "saved" (Settings or the keyring) or "env".
+pub fn find_key(vendor: &str) -> Option<(String, &'static str)> {
+    let vendor = if vendor == "jev" { "openrouter" } else { vendor };
+    if let Some((_, k)) = pasted().lock().unwrap().iter().find(|(v, _)| v == vendor) {
+        return Some((k.clone(), "saved"));
+    }
+    let env = std::env::var(format!("{}_API_KEY", vendor.to_uppercase())).ok().filter(|k| !k.is_empty());
+    let in_settings = crate::app::settings::key_saved(vendor);
+    if local(vendor) && !in_settings {
+        return env.map(|k| (k, "env"));
+    }
+    let found = pick_key(in_settings, env, || from_keyring(vendor));
+    if let Some((k, "saved")) = &found {
+        pasted().lock().unwrap().push((vendor.to_string(), k.clone())); // ask the keyring once
+    }
+    found
+}
+
+/// What they saved in Settings beats an older key in .env; a keyring entry made by hand comes last.
+fn pick_key(in_settings: bool, env: Option<String>, keyring: impl Fn() -> Option<String>) -> Option<(String, &'static str)> {
+    let saved = || keyring().map(|k| (k, "saved"));
+    let env = env.map(|k| (k, if in_settings && cfg!(windows) { "saved" } else { "env" })); // Windows keeps it in the user environment
+    if in_settings { saved().or(env) } else { env.or_else(saved) }
+}
+
+#[cfg(target_os = "linux")]
+fn from_keyring(vendor: &str) -> Option<String> {
+    let o = std::process::Command::new("secret-tool").args(["lookup", "service", "paraglide", "provider", vendor]).output().ok()?;
+    let k = String::from_utf8(o.stdout).ok()?.trim().to_string();
+    (o.status.success() && !k.is_empty()).then_some(k)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn from_keyring(_: &str) -> Option<String> {
+    None
+}
+
+/// Keys from the settings panel, and those already read from the keyring.
 fn pasted() -> &'static std::sync::Mutex<Vec<(String, String)>> {
     static K: std::sync::OnceLock<std::sync::Mutex<Vec<(String, String)>>> = std::sync::OnceLock::new();
     K.get_or_init(Default::default)
 }
 
 /// Keep a key pasted into the settings panel: the system keyring on Linux (secret-tool), the user
-/// environment on Windows (as setx does). Used at once, and on every later start.
+/// environment on Windows (as setx does). It is used at once even when it can't be kept.
 pub fn store_key(vendor: &str, key: &str) -> Result<()> {
-    let var = format!("{}_API_KEY", vendor.to_uppercase());
+    {
+        let mut k = pasted().lock().unwrap();
+        k.retain(|(v, _)| v != vendor);
+        k.push((vendor.to_string(), key.to_string()));
+    }
     #[cfg(target_os = "linux")]
     {
         use std::io::Write;
@@ -118,20 +145,43 @@ pub fn store_key(vendor: &str, key: &str) -> Result<()> {
             .args(["store", &format!("--label=Paraglide {vendor}"), "service", "paraglide", "provider", vendor])
             .stdin(std::process::Stdio::piped())
             .spawn()
-            .context("secret-tool (libsecret-tools) is needed to keep the key")?;
+            .context("secret-tool (package libsecret-tools or libsecret) isn't installed")?;
         c.stdin.take().context("secret-tool stdin")?.write_all(key.as_bytes())?; // the key never goes on a command line
-        anyhow::ensure!(c.wait()?.success(), "the keyring did not take the key (is it unlocked?); add {var}=... to .env instead");
+        anyhow::ensure!(c.wait()?.success(), "the system keyring did not take it (is it unlocked?)");
     }
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let ok = std::process::Command::new("setx").args([&var, key]).creation_flags(0x0800_0000).stdout(std::process::Stdio::null()).status()?.success();
-        anyhow::ensure!(ok, "could not save {var}; add it to the .env file next to paraglide.exe instead");
-    }
-    let mut k = pasted().lock().unwrap();
-    k.retain(|(v, _)| v != vendor);
-    k.push((vendor.to_string(), key.to_string()));
+    setx(vendor, key)?;
     Ok(())
+}
+
+/// Forget a key saved in Settings. One in .env or the environment is theirs to remove.
+pub fn forget_key(vendor: &str) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let ok = std::process::Command::new("secret-tool").args(["clear", "service", "paraglide", "provider", vendor]).status().context("secret-tool")?.success();
+        anyhow::ensure!(ok || from_keyring(vendor).is_none(), "the system keyring did not remove it (is it unlocked?)");
+    }
+    #[cfg(windows)]
+    setx(vendor, "")?; // an empty one counts as none
+    pasted().lock().unwrap().retain(|(v, _)| v != vendor);
+    Ok(())
+}
+
+#[cfg(windows)]
+fn setx(vendor: &str, key: &str) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    let var = format!("{}_API_KEY", vendor.to_uppercase());
+    let ok = std::process::Command::new("setx").args([&var, key]).creation_flags(0x0800_0000).stdout(std::process::Stdio::null()).status()?.success();
+    anyhow::ensure!(ok, "Windows did not save {var}");
+    Ok(())
+}
+
+/// What a provider said about a key.
+pub enum KeyCheck {
+    Works(String),
+    Refused(String),
+    /// No answer (offline, their server is down): it says nothing about the key.
+    Unknown(String),
 }
 
 #[derive(Clone)]
@@ -340,6 +390,33 @@ impl Client {
         Ok((v["data"]["usage"].as_f64().unwrap_or(0.0), v["data"]["limit"].as_f64()))
     }
 
+    /// Does this provider take this key? Asked before it is saved; costs nothing.
+    pub async fn check_key(&self, vendor: &str, key: &str) -> KeyCheck {
+        let Ok(base) = base_url(vendor) else { return KeyCheck::Refused(format!("unknown provider {vendor}")) };
+        // OpenRouter lists its models to anyone, so ask it about the key itself.
+        let url = if vendor == "openrouter" { format!("{base}/key") } else { format!("{base}/models") };
+        let req = self.http.get(url).timeout(Duration::from_secs(10));
+        let req = if vendor == "anthropic" { req.header("x-api-key", key).header("anthropic-version", "2023-06-01") } else { req.bearer_auth(key) };
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(e) => return KeyCheck::Unknown(if e.is_timeout() { "no answer in 10 s".into() } else { "no connection".into() }),
+        };
+        match resp.status().as_u16() {
+            200..=299 if vendor == "openrouter" => {
+                let d = resp.json::<Value>().await.unwrap_or_default();
+                let used = d["data"]["usage"].as_f64().unwrap_or(0.0);
+                KeyCheck::Works(match d["data"]["limit"].as_f64() {
+                    Some(l) if used >= l => format!("over its spending limit (${used:.2} of ${l:.2}): raise it at openrouter.ai → Keys"),
+                    Some(l) => format!("${used:.2} of ${l:.2} used"),
+                    None => format!("${used:.2} used, no spending limit set"),
+                })
+            }
+            200..=299 => KeyCheck::Works(String::new()),
+            s @ (400 | 401 | 403) => KeyCheck::Refused(format!("the provider refused this key ({s})")),
+            s => KeyCheck::Unknown(format!("it answered {s}")),
+        }
+    }
+
     pub async fn models(&self, vendor: &str) -> Result<Vec<String>> {
         let v: Value = self
             .http
@@ -366,4 +443,17 @@ pub fn parse_point(text: &str) -> Option<(f64, f64)> {
         .take(2)
         .collect();
     (nums.len() == 2).then(|| (nums[0], nums[1]))
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_key_saved_in_settings_beats_env() {
+        let ring = || Some("new".to_string());
+        assert_eq!(super::pick_key(true, Some("old".into()), ring), Some(("new".into(), "saved")));
+        assert_eq!(super::pick_key(false, Some("old".into()), ring), Some(("old".into(), "env")));
+        assert_eq!(super::pick_key(true, Some("old".into()), || None), Some(("old".into(), "env"))); // keyring gone: still works
+        assert_eq!(super::pick_key(false, None, ring), Some(("new".into(), "saved")));
+    }
 }

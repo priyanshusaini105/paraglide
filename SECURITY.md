@@ -32,7 +32,8 @@ Especially interested in:
 - **Local data stays local**: logs, audio and screenshots are written under
   `~/.local/state/paraglide/` and never uploaded by Paraglide. Screenshots and your request are
   sent to the model provider you configure. Speech-to-text runs on your machine.
-- API keys come from the environment, a `.env` file that git ignores, or the system keyring.
+- API keys come from Settings (kept in the system keyring; on Windows, your user environment), the
+  environment, or a `.env` file that git ignores. The window is only told whether there is a key, never the key.
 
 This is a proof of concept: the screen is untrusted input to the model, and these checks reduce
 the risk but do not remove it. Don't leave it running live, unattended, on a machine with access
