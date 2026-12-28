@@ -21,6 +21,7 @@ echo "press ctrl n" >&3; sleep 2
 echo "type hello from paraglide" >&3; sleep 2
 echo "select all" >&3; sleep 1; echo "copy" >&3; sleep 2
 screencapture -x "$out/typed.png"
-got=$(pbpaste); kill $pid; cat "$out/ui.txt"
+got=$(pbpaste | tr '[:upper:]' '[:lower:]'); # TextEdit capitalizes the first letter
+kill $pid; cat "$out/ui.txt"
 [ "$got" = "hello from paraglide" ] || { echo "FAIL: the document holds '$got'"; exit 1; }
 echo "PASS: opened TextEdit, typed, selected and copied by request"
