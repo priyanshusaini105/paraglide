@@ -239,12 +239,27 @@ impl Desktop {
         Ok(self.input.lock().unwrap().scroll(steps, Axis::Vertical)?)
     }
 
-    pub async fn click(&self, x: f64, y: f64, how: Click) -> Result<()> {
-        let (x, y) = (x.round() as i32, y.round() as i32);
+    /// Move, and wait until the system says the pointer is there: a Mac clicks where the pointer was
+    /// last seen, so pressing right after a move hits the old spot.
+    async fn go(&self, x: i32, y: i32) -> Result<()> {
         *self.moved_to.lock().unwrap() = (x, y);
         *self.moved_at.lock().unwrap() = Instant::now();
+        self.input.lock().unwrap().move_mouse(x, y, Coordinate::Abs)?;
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let (ax, ay) = self.input.lock().unwrap().location()?;
+            if (ax - x).abs() <= 2 && (ay - y).abs() <= 2 {
+                return Ok(());
+            }
+        }
+        bail!("the pointer did not reach {x},{y}")
+    }
+
+    pub async fn click(&self, x: f64, y: f64, how: Click) -> Result<()> {
+        // Stay on the screen: the edge is as far as the pointer goes.
+        let (x, y) = ((x.round() as i32).clamp(0, self.logical.0 - 1), (y.round() as i32).clamp(0, self.logical.1 - 1));
+        self.go(x, y).await?;
         let mut e = self.input.lock().unwrap();
-        e.move_mouse(x, y, Coordinate::Abs)?;
         match how {
             Click::Left => e.button(Button::Left, Direction::Click)?,
             Click::Double => {
@@ -259,11 +274,8 @@ impl Desktop {
     /// Press at one point, move in small steps (apps need to see motion), release at the other.
     pub async fn drag(&self, from: (f64, f64), to: (f64, f64)) -> Result<()> {
         let at = |t: f64| ((from.0 + (to.0 - from.0) * t).round() as i32, (from.1 + (to.1 - from.1) * t).round() as i32);
-        {
-            let mut e = self.input.lock().unwrap();
-            e.move_mouse(at(0.0).0, at(0.0).1, Coordinate::Abs)?;
-            e.button(Button::Left, Direction::Press)?;
-        }
+        self.go(at(0.0).0, at(0.0).1).await?;
+        self.input.lock().unwrap().button(Button::Left, Direction::Press)?;
         for i in 1..=12 {
             let (x, y) = at(i as f64 / 12.0);
             *self.moved_to.lock().unwrap() = (x, y);
@@ -271,6 +283,7 @@ impl Desktop {
             self.input.lock().unwrap().move_mouse(x, y, Coordinate::Abs)?;
             tokio::time::sleep(Duration::from_millis(12)).await;
         }
+        tokio::time::sleep(Duration::from_millis(40)).await; // the last move lands before the release
         Ok(self.input.lock().unwrap().button(Button::Left, Direction::Release)?)
     }
 
