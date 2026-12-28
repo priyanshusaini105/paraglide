@@ -46,4 +46,4 @@ cpal = "0.18.2"
 whisper-rs = { version = "0.16.0", features = ["metal"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys = { version = "0.101", features = ["Win32_UI_Input_KeyboardAndMouse"] }
