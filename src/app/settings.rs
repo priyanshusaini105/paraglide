@@ -29,6 +29,9 @@ struct Saved {
     countdown: u64,
     #[serde(default)]
     push_to_talk: bool,
+    /// Providers whose key was saved here (never the key): that one beats an older one in .env.
+    #[serde(default)]
+    keys: Vec<String>,
 }
 
 fn saved() -> &'static Mutex<Saved> {
@@ -78,20 +81,79 @@ const PROVIDERS: [&str; 6] = ["openrouter", "groq", "gemini", "cerebras", "opena
 
 /// The panel's view of the settings.
 pub fn snapshot() -> Value {
-    let keys: serde_json::Map<String, Value> = PROVIDERS.iter().map(|p| (p.to_string(), crate::llm::key(p).is_ok().into())).collect();
-    json!({"event": "settings", "has_key": keys["openrouter"], "keys": keys, "speak": speak(), "language": language(),
+    // Where each key comes from ("saved", "env" or null), never the key.
+    let keys: serde_json::Map<String, Value> = PROVIDERS.iter().map(|p| (p.to_string(), crate::llm::find_key(p).map(|(_, from)| from).into())).collect();
+    json!({"event": "settings", "has_key": !keys["openrouter"].is_null(), "keys": keys, "speak": speak(), "language": language(),
            "countdown": countdown(), "push_to_talk": PTT.load(Ordering::Relaxed), "live": LIVE.load(Ordering::Relaxed)})
 }
 
-/// Save from the panel: `{key?, live, speak, language}`.
-pub fn apply(m: &Value) {
-    if let Some(k) = m["key"].as_str().map(str::trim).filter(|k| !k.is_empty()) {
-        let provider = m["provider"].as_str().unwrap_or("openrouter");
-        let stored = if PROVIDERS.contains(&provider) { crate::llm::store_key(provider, k) } else { Err(anyhow::anyhow!("unknown provider {provider}")) };
-        if let Err(e) = stored {
-            crate::app::bridge::ui_send(json!({"event": "settings_error", "error": format!("{e:#}")}));
-        }
+/// Was this provider's key saved in the panel?
+pub fn key_saved(provider: &str) -> bool {
+    saved().lock().unwrap().keys.iter().any(|p| p == provider)
+}
+
+fn write(s: &Saved) {
+    let _ = std::fs::create_dir_all(state_dir());
+    let _ = std::fs::write(state_dir().join("settings.json"), serde_json::to_string_pretty(s).unwrap_or_default());
+}
+
+fn mark_key(provider: &str, on: bool) {
+    let mut s = saved().lock().unwrap();
+    s.keys.retain(|p| p != provider);
+    if on {
+        s.keys.push(provider.into());
     }
+    write(&s);
+}
+
+/// What was pasted, if it can be a key at all: one word of plain characters.
+fn clean_key(k: &str) -> Option<&str> {
+    let k = k.trim().trim_matches(['"', '\'']);
+    (k.len() >= 8 && k.chars().all(|c| c.is_ascii_graphic())).then_some(k)
+}
+
+/// Save key / Remove in the panel. A key the provider refuses is not saved.
+pub fn change_key(m: &Value) {
+    let provider = m["provider"].as_str().unwrap_or_default();
+    let (ok, text) = if !PROVIDERS.contains(&provider) {
+        (false, format!("Unknown provider {provider}."))
+    } else if m["type"] == "key_remove" {
+        match crate::llm::forget_key(provider) {
+            Ok(()) => {
+                mark_key(provider, false);
+                (true, String::new()) // the panel then says what is left
+            }
+            Err(e) => (false, format!("Not removed: {e:#}.")),
+        }
+    } else {
+        save_key(provider, m["key"].as_str().unwrap_or_default())
+    };
+    crate::app::bridge::ui_send(snapshot());
+    crate::app::bridge::ui_send(json!({"event": "key_state", "provider": provider, "ok": ok, "text": text}));
+}
+
+fn save_key(provider: &str, pasted: &str) -> (bool, String) {
+    use crate::llm::{Client, KeyCheck};
+    let Some(key) = clean_key(pasted) else { return (false, "Not saved: that isn't a key. Copy the whole key, without spaces.".into()) };
+    let check = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(anyhow::Error::from).and_then(|rt| Ok(rt.block_on(Client::new()?.check_key(provider, key))));
+    let said = match check {
+        Ok(KeyCheck::Refused(why)) => return (false, format!("Not saved: {why}.")),
+        Ok(KeyCheck::Works(more)) if more.is_empty() => "The key works.".to_string(),
+        Ok(KeyCheck::Works(more)) => format!("The key works: {more}."),
+        Ok(KeyCheck::Unknown(why)) => format!("Couldn't check the key: {why}."),
+        Err(e) => format!("Couldn't check the key: {e:#}."),
+    };
+    match crate::llm::store_key(provider, key) {
+        Ok(()) => {
+            mark_key(provider, true);
+            (true, format!("Saved. {said}"))
+        }
+        Err(e) => (false, format!("Not saved: {e:#}. It's used until you close Paraglide. {said}")),
+    }
+}
+
+/// Save from the panel: `{live, speak, language, countdown, push_to_talk}`.
+pub fn apply(m: &Value) {
     {
         let mut s = saved().lock().unwrap();
         if let Some(v) = m["speak"].as_bool() {
@@ -106,8 +168,7 @@ pub fn apply(m: &Value) {
         if let Some(l) = m["language"].as_str() {
             s.language = l.trim().to_lowercase();
         }
-        let _ = std::fs::create_dir_all(state_dir());
-        let _ = std::fs::write(state_dir().join("settings.json"), serde_json::to_string_pretty(&*s).unwrap_or_default());
+        write(&s);
     }
     set_push_to_talk();
     if let Some(live) = m["live"].as_bool() {
@@ -115,4 +176,16 @@ pub fn apply(m: &Value) {
         crate::app::bridge::ui_send(json!({"event": "mode", "live": live}));
     }
     crate::app::bridge::ui_send(snapshot());
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_a_key_is_a_key() {
+        use super::clean_key;
+        assert_eq!(clean_key("  \"sk-or-v1-abc123\"\n"), Some("sk-or-v1-abc123"));
+        for bad in ["", "short", "two words here", "sk-or-v1-abc\ndef", "sk-or-v1-…abc"] {
+            assert_eq!(clean_key(bad), None, "{bad:?}");
+        }
+    }
 }

@@ -185,6 +185,11 @@
   .field input:focus-visible, .field select:focus-visible { outline: 2px solid var(--accent-line); border-color: var(--accent); }
   .field small { display: block; margin-top: 6px; font-size: 12.5px; color: var(--text-3); }
   .field small.ok { color: var(--ok); } .field small.bad { color: var(--err); }
+  #kState { min-height: 36px; } /* the dialog keeps still while the answer changes */
+  .field .btn { flex: none; min-height: 42px; padding: 0 14px; border-radius: 10px; font-size: 14px; }
+  .field .btn:disabled { opacity: .5; cursor: default; }
+  .linkbtn { border: 0; background: none; padding: 4px 0; font: inherit; font-size: 12.5px; color: var(--text-2); text-decoration: underline; cursor: pointer; }
+  .linkbtn:hover { color: var(--err); } .linkbtn:focus-visible { outline: 2px solid var(--accent-line); border-radius: 4px; }
   .seg { display: flex; padding: 3px; border-radius: 11px; background: var(--surface-2); gap: 3px; }
   .seg label { flex: 1; text-align: center; padding: 8px 0; border-radius: 9px; font-size: 13.5px; font-weight: 600; color: var(--text-2); cursor: pointer; }
   .seg input { position: absolute; opacity: 0; pointer-events: none; }
@@ -284,9 +289,11 @@
           <option value="openrouter">OpenRouter</option><option value="groq">Groq</option><option value="gemini">Gemini</option>
           <option value="cerebras">Cerebras</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option>
         </select>
-        <input type="password" id="kKey" aria-labelledby="kLabel" autocomplete="off" spellcheck="false" placeholder="Paste the key">
+        <input type="password" id="kKey" aria-labelledby="kLabel" aria-describedby="kState" autocomplete="off" spellcheck="false" placeholder="Paste the key">
+        <button type="button" class="btn" id="kSave" disabled>Save key</button>
       </div>
-      <small id="kState">Kept in your system keyring, never in a file or a log.</small></div>
+      <small id="kState" aria-live="polite"></small>
+      <button type="button" class="linkbtn" id="kRemove" hidden>Remove this key</button></div>
     <div class="field"><span>Mode</span>
       <div class="seg" role="radiogroup" aria-label="Mode"><label><input type="radio" name="mode" value="dry"> Dry run</label><label><input type="radio" name="mode" value="live"> Live</label></div>
       <small>Dry run shows what it would do. Live really clicks and types; it's for this session only.</small></div>
@@ -359,7 +366,7 @@ window.pg = {
       case 'tip': S.tip = s('window').replace(/^.* - /, ''); break;
       case 'settings': S.settings = e; showKeyState();
         $('hint').textContent = e.push_to_talk ? `Hold ${TALK_KEY} while you speak. New requests wait their turn; say “stop” or correct it to change what's running.` : "The mic is always on. Keep talking: new requests wait their turn; say “stop” or correct it to change what's running."; if (!e.has_key && !S.askedKey) { S.askedKey = true; openSettings(true); } break;
-      case 'settings_error': $('kState').textContent = s('error'); $('kState').className = 'bad'; openSettings(); break;
+      case 'key_state': keyState(e); break;
       case 'action': {
         S.ask = null;
         const failed = e.error != null || e.confirmed === false;
@@ -530,14 +537,43 @@ function showKeyState() {
   const k = $('kState'); if (!S.settings) return;
   const p = $('kProv'), name = p.options[p.selectedIndex].text, set = (S.settings.keys || {})[p.value];
   const where = navigator.userAgent.includes('Windows') ? 'your Windows user settings' : 'your system keyring';
+  $('kRemove').hidden = set !== 'saved';
   k.className = set ? 'ok' : '';
-  k.textContent = set ? `${name} key is set. Paste a new one to replace it.`
+  k.textContent = set === 'env' ? `Using the ${name} key from .env or your environment. One you save here is used instead.`
+    : set ? `${name} key is saved in ${where}. Paste a new one to replace it.`
     : `No ${name} key yet. It's kept in ${where}, never in a file or a log.` + (p.value === 'openrouter' ? ' Paraglide needs this one: get it at openrouter.ai → Keys.' : '');
 }
+// Save key: it's checked with the provider first; the answer shows under the field.
+let closeAfterKey = false;
+function saveKey() {
+  const key = $('kKey').value.trim(); if (!key || $('kSave').dataset.busy) return;
+  $('kSave').dataset.busy = '1'; $('kSave').disabled = true;
+  $('kState').className = ''; $('kState').textContent = 'Checking the key…';
+  post({ type: 'key_save', provider: $('kProv').value, key });
+}
+function keyState(e) {
+  delete $('kSave').dataset.busy;
+  const close = closeAfterKey && e.ok; closeAfterKey = false;
+  if (e.ok) $('kKey').value = '';
+  $('kSave').disabled = !$('kKey').value.trim();
+  if (e.provider !== $('kProv').value) return;
+  if (e.text) { $('kState').textContent = e.text; $('kState').className = e.ok ? 'ok' : 'bad'; }
+  if (close) $('settings').close('save');
+}
+$('kSave').addEventListener('click', saveKey);
+$('kKey').addEventListener('input', () => { $('kSave').disabled = !!$('kSave').dataset.busy || !$('kKey').value.trim(); });
+// Enter would press the form's first button, which is Cancel.
+$('kKey').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveKey(); } });
+$('kRemove').addEventListener('click', () => post({ type: 'key_remove', provider: $('kProv').value }));
+// Save with a key still in the field: check it first, and stay open if it's refused.
+$('setForm').addEventListener('submit', (e) => {
+  if (e.submitter?.value === 'save' && $('kKey').value.trim()) { e.preventDefault(); closeAfterKey = true; saveKey(); }
+});
+
 function openSettings(first) {
   const st = S.settings || {};
   $('setIntro').textContent = first ? 'Paraglide needs an OpenRouter key to understand you. Paste it once and it is kept for next time.' : 'Changes apply right away.';
-  $('kKey').value = ''; if (first) $('kProv').value = 'openrouter';
+  $('kKey').value = ''; $('kSave').disabled = true; closeAfterKey = false; if (first) $('kProv').value = 'openrouter';
   document.querySelector(`input[name=mode][value=${S.live ? 'live' : 'dry'}]`).checked = true;
   $('kSpeak').checked = !!st.speak;
   $('kLang').value = st.language || 'en';
@@ -549,8 +585,9 @@ function openSettings(first) {
 }
 $('kProv').addEventListener('change', showKeyState);
 $('settings').addEventListener('close', () => {
+  if ($('settings').returnValue !== 'save') $('kKey').value = '';
   if ($('settings').returnValue !== 'save') return;
-  post({ type: 'settings', key: $('kKey').value.trim(), live: $('setForm').mode.value === 'live', provider: $('kProv').value, speak: $('kSpeak').checked, language: $('kLang').value, countdown: Number($('kCount').value), push_to_talk: $('kPtt').checked });
+  post({ type: 'settings', live: $('setForm').mode.value === 'live', speak: $('kSpeak').checked, language: $('kLang').value, countdown: Number($('kCount').value), push_to_talk: $('kPtt').checked });
   $('kKey').value = '';
 });
 

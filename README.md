@@ -87,7 +87,12 @@ log: it's read when the app starts and sent only to OpenRouter.
 
 Set it in any one of these ways:
 
-**A `.env` file (simplest).** In the Paraglide folder, copy `.env.example` to `.env` and fill
+**In the window (simplest).** The first start asks for it; later it's under Settings (the gear). Paste the
+key and press **Save key**: Paraglide checks it with the provider first and shows what you have spent. It's
+kept in your system keyring (on Windows, your user environment), never in a file or a log. **Remove this
+key** deletes it again.
+
+**A `.env` file.** In the Paraglide folder, copy `.env.example` to `.env` and fill
 in the one line:
 
 ```
@@ -116,7 +121,8 @@ stores it in the GNOME keyring.
 secret-tool store --label='Paraglide openrouter' service paraglide provider openrouter
 ```
 
-An environment variable wins over `.env`, and `.env` over the keyring. Other providers (Groq,
+A key saved in the window wins. Without one, an environment variable wins over `.env`, and `.env` over a
+keyring entry made by hand. Other providers (Groq,
 Cerebras, Gemini, OpenAI, Anthropic) are optional and set the same way with their own names
 (`GROQ_API_KEY`, ...). Models on your own machine need no key: `--planner ollama:qwen3.5-vl`,
 `lmstudio:MODEL`, or `local:MODEL` for any OpenAI-compatible server at `PARAGLIDE_BASE_URL`.
