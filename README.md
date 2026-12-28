@@ -23,7 +23,7 @@ you're still talking. Simple commands run about **1 s after you stop talking**. 
 the screen goes to a screenshot agent that looks, acts and checks.
 
 It's an open alternative to voice computer-use agents like OpenAI's Skydive, and isn't
-affiliated with OpenAI. Linux first (GNOME on Wayland), Windows as a preview, macOS later.
+affiliated with OpenAI. Linux first (GNOME on Wayland); Windows and macOS as previews.
 
 **Website: [priyanshusaini105.github.io/paraglide](https://priyanshusaini105.github.io/paraglide/)** ·
 **Status: public beta (v0.3).** Every design choice is backed by a measurement in
@@ -60,7 +60,7 @@ irm https://priyanshusaini105.github.io/paraglide/install.ps1 | iex             
 
 Then open Paraglide and paste your OpenRouter key in Settings (the gear) the first time.
 
-**Or by hand.** Builds for Linux and Windows are on the [releases page](https://github.com/priyanshusaini105/paraglide/releases).
+**Or by hand.** Builds for Linux, Windows and Mac (from v0.4) are on the [releases page](https://github.com/priyanshusaini105/paraglide/releases).
 Unpack one, then in that folder:
 
 1. Download the speech model into `models/`:
@@ -77,6 +77,9 @@ Unpack one, then in that folder:
   and keys through SendInput, the default microphone), but it hasn't been tried on a real
   Windows desktop yet. It needs a GPU driver with Vulkan (any current NVIDIA, AMD or Intel
   driver) and the WebView2 runtime (part of Windows 11). Reports welcome.
+- **macOS is a preview:** CI opens the app on a Mac, types into TextEdit and copies the text back, but nobody
+  has used it by voice on their own Mac yet. It works from pictures of the screen, not from named buttons.
+  See [macOS](#macos-preview).
 
 ## Your API key
 
@@ -132,10 +135,27 @@ Cerebras, Gemini, OpenAI, Anthropic) are optional and set the same way with thei
 `PARAGLIDE_LANGUAGE=hi` (or `es`, `fr`, `auto`, ...) sets the language you speak;
 `PARAGLIDE_PUSH_TO_TALK=1` only listens while you hold Ctrl+Space on Linux (GNOME asks you to
 approve the shortcut once, and you can change it in its keyboard settings) or Right Ctrl on
-Windows. The mic is always on otherwise. Settings can also make risky steps go ahead after a
+Windows (Right Option on a Mac). The mic is always on otherwise. Settings can also make risky steps go ahead after a
 countdown unless you skip them; by default they wait for your Allow.
 Set a spending limit on the key at OpenRouter: Paraglide makes about one small model call per
 request, and screen tasks send screenshots.
+
+## macOS (preview)
+
+```sh
+git clone https://github.com/priyanshusaini105/paraglide && cd paraglide
+curl -L -o models/ggml-small.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin
+cargo run --release --no-default-features -- ui    # needs Rust, CMake and Xcode's command line tools
+```
+
+- Speech runs on the Mac's own GPU (Metal); `--no-default-features` only leaves out Vulkan.
+- macOS asks for three permissions, for the app you start Paraglide from (Terminal, for example): **Screen & System
+  Audio Recording**, **Accessibility** (to click and type) and **Microphone**. They're in System Settings →
+  Privacy & Security; start Paraglide again afterwards. `paraglide doctor` says which are missing.
+- A downloaded build isn't signed by Apple, so macOS blocks it. Allow it once, in its folder:
+  `xattr -d com.apple.quarantine paraglide`
+- Shortcuts are translated: "new tab" presses Cmd+T. Push to talk is Right Option. Shortcuts assume a US keyboard
+  layout; typing text works on any. Your API key is kept in the Mac keychain.
 
 ## Build from source (Linux, GNOME on Wayland)
 
@@ -166,7 +186,7 @@ The first run asks GNOME for permission to share the screen and control input. A
   while you're still talking. Anything that needs the screen ("click the first result", "find the
   cheapest flight to Mumbai") goes to the screenshot agent.
 - **Risky steps ask first.** Sending, deleting, paying and similar steps wait for your "yes" (or the Yes button).
-- **You take over:** move the mouse yourself and a live run stops (on Windows, Esc twice too). A
+- **You take over:** move the mouse yourself and a live run stops (on Windows and Mac, Esc twice too). A
   screen corner always stops it.
 
 ### Let it read your browser's pages (Linux)

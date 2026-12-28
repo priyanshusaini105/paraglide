@@ -1,4 +1,4 @@
-# Push a tag like v0.1.0: builds Linux and Windows (GPU speech-to-text through Vulkan) and
+# Push a tag like v0.1.0: builds Linux, Windows (GPU speech-to-text through Vulkan) and Mac (Metal) and
 # attaches them to a GitHub release of that tag.
 name: release
 on:
@@ -22,6 +22,10 @@ jobs:
             name: paraglide-windows-x86_64
             # Short: whisper.cpp's shader build nests deep enough to pass Windows' 260-character path limit.
             target: C:\t
+          - os: macos-latest
+            name: paraglide-macos-arm64
+            target: target
+            flags: --no-default-features
     runs-on: ${{ matrix.os }}
     env:
       CARGO_TARGET_DIR: ${{ matrix.target }}
@@ -48,9 +52,9 @@ jobs:
           "C:\VulkanSDK\Bin" >> $env:GITHUB_PATH
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release
-      - name: Package (Linux)
-        if: runner.os == 'Linux'
+      - run: cargo build --release ${{ matrix.flags }}
+      - name: Package (Linux, macOS)
+        if: runner.os != 'Windows'
         run: |
           mkdir -p ${{ matrix.name }}/models
           cp target/release/paraglide README.md LICENSE-MIT LICENSE-APACHE .env.example ${{ matrix.name }}/

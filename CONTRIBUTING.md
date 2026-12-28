@@ -35,7 +35,7 @@ src/
     routines.rs     saved tasks with inputs
     verify.rs       "did it work?"
   voice/          mic, voice activity, spoken replies; stt.rs is Whisper
-  platform/       screen, mouse and keys: linux.rs (portal), windows.rs; elements.rs reads named elements
+  platform/       screen, mouse and keys: linux.rs (portal), native.rs (Windows and macOS); elements.rs reads named elements
   app/            window (ui.html), bar (bar.html), notes (ink.html), pointer (cursor.html), settings, doctor, MCP
   llm.rs          model providers
   bench/          the measurements behind bench/RESULTS.md
