@@ -1,56 +1,55 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fillViewport="true"
-    android:fitsSystemWindows="true">
+    android:fitsSystemWindows="true"
+    android:orientation="vertical">
 
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
-
-        <TextView style="@style/Row.Title" android:text="@string/app_name" android:textSize="26sp" />
-        <TextView style="@style/Row" android:layout_marginTop="2dp" android:text="@string/tagline" />
-
-        <!-- Shown once the setup below is done. -->
-        <LinearLayout android:id="@+id/ask_card" style="@style/Card">
-            <TextView style="@style/Row.Title" android:text="@string/ask_heading" />
-            <EditText android:id="@+id/request" style="@style/Field" android:hint="@string/request_hint" android:importantForAutofill="no" android:inputType="textMultiLine|textCapSentences" />
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
-                <Button android:id="@+id/speak" style="@style/Button" android:layout_width="0dp" android:layout_marginEnd="8dp" android:layout_weight="1" android:text="@string/speak" />
-                <Button android:id="@+id/go" style="@style/Button.Primary" android:layout_width="0dp" android:layout_weight="1" android:text="@string/go" />
-            </LinearLayout>
-            <TextView android:id="@+id/now" style="@style/Row" android:layout_marginTop="12dp" android:accessibilityLiveRegion="polite" android:textColor="@color/text" />
-            <Button android:id="@+id/save_routine" style="@style/Button" android:text="@string/save_routine" android:visibility="gone" />
-        </LinearLayout>
-
-        <LinearLayout android:id="@+id/routines_card" style="@style/Card">
-            <TextView style="@style/Row.Title" android:text="@string/routines" />
-            <TextView android:id="@+id/no_routines" style="@style/Row" android:text="@string/no_routines" />
-            <LinearLayout android:id="@+id/routines" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" />
-        </LinearLayout>
-
-        <!-- A step that is done folds up; tapping it opens it again. -->
-        <LinearLayout style="@style/Card">
-            <TextView style="@style/Row.Title" android:text="@string/setup" />
-
-            <TextView android:id="@+id/step_key" style="@style/Row.Step" android:layout_marginTop="8dp" />
-            <LinearLayout android:id="@+id/body_key" style="@style/Body">
-                <TextView style="@style/Row" android:layout_marginTop="0dp" android:text="@string/key_about" />
-                <EditText android:id="@+id/key" style="@style/Field" android:autofillHints="password" android:hint="@string/key_hint" android:inputType="textPassword" />
-                <Button android:id="@+id/save_key" style="@style/Button.Primary" android:text="@string/save_key" />
-            </LinearLayout>
-
-            <TextView android:id="@+id/step_mic" style="@style/Row.Step" />
-            <LinearLayout android:id="@+id/body_mic" style="@style/Body">
-                <TextView style="@style/Row" android:layout_marginTop="0dp" android:text="@string/mic_about" />
-                <Button android:id="@+id/allow_mic" style="@style/Button.Primary" android:text="@string/allow_mic" />
-            </LinearLayout>
-
-            <TextView android:id="@+id/step_access" style="@style/Row.Step" />
-            <LinearLayout android:id="@+id/body_access" style="@style/Body" android:paddingBottom="0dp">
-                <TextView style="@style/Row" android:layout_marginTop="0dp" android:text="@string/service_about" />
-                <TextView style="@style/Row" android:text="@string/access_help" />
-                <Button android:id="@+id/allow_access" style="@style/Button.Primary" android:text="@string/open_access" />
-            </LinearLayout>
-        </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="20dp" android:paddingTop="8dp" android:paddingEnd="8dp">
+        <ImageView android:layout_width="36dp" android:layout_height="36dp" android:importantForAccessibility="no" android:src="@drawable/logo" />
+        <TextView style="@style/Row.Title" android:layout_width="0dp" android:layout_marginStart="12dp" android:layout_weight="1" android:text="@string/app_name" android:textSize="20sp" />
+        <ImageButton android:id="@+id/settings" style="@style/Icon" android:contentDescription="@string/settings" android:src="@drawable/settings" />
     </LinearLayout>
-</ScrollView>
+
+    <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:fillViewport="true">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="vertical" android:padding="20dp">
+
+            <!-- One step at a time, until all three are done. -->
+            <LinearLayout android:id="@+id/setup" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                <TextView android:id="@+id/step" style="@style/Row" android:fontFamily="sans-serif-medium" android:textColor="@color/accent" />
+                <TextView android:id="@+id/step_title" style="@style/Row.Title" android:layout_marginTop="4dp" android:textSize="26sp" />
+                <TextView android:id="@+id/step_about" style="@style/Row" android:layout_marginTop="12dp" android:textSize="15sp" />
+                <EditText android:id="@+id/key" style="@style/Field" android:layout_marginTop="20dp" android:autofillHints="password" android:hint="@string/key_hint" android:inputType="textPassword" />
+                <Button android:id="@+id/step_do" style="@style/Button.Primary" android:layout_marginTop="20dp" android:minHeight="52dp" />
+                <TextView android:id="@+id/step_help" style="@style/Row" android:layout_marginTop="16dp" android:text="@string/access_help" android:textColor="@color/text_3" android:textSize="13sp" />
+            </LinearLayout>
+
+            <!-- Switched off, for a payment app or by hand. -->
+            <LinearLayout android:id="@+id/off" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_horizontal" android:orientation="vertical">
+                <ImageButton android:id="@+id/turn_on" android:layout_width="112dp" android:layout_height="112dp" android:background="@drawable/round_dark" android:contentDescription="@string/turn_on" android:padding="36dp" android:scaleType="fitCenter" android:src="@drawable/power" />
+                <TextView style="@style/Row.Title" android:layout_marginTop="24dp" android:gravity="center" android:text="@string/off_title" android:textSize="22sp" />
+                <TextView style="@style/Row" android:gravity="center" android:text="@string/off_about" android:textSize="15sp" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/home" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_horizontal" android:orientation="vertical">
+                <FrameLayout android:layout_width="168dp" android:layout_height="168dp">
+                    <View android:id="@+id/halo" android:layout_width="152dp" android:layout_height="152dp" android:layout_gravity="center" android:background="@drawable/halo" />
+                    <ImageButton android:id="@+id/speak" android:layout_width="112dp" android:layout_height="112dp" android:layout_gravity="center" android:background="@drawable/round_accent" android:contentDescription="@string/mic" android:padding="34dp" android:scaleType="fitCenter" android:src="@drawable/mic" android:tint="@color/on_accent" />
+                </FrameLayout>
+                <TextView android:id="@+id/now" style="@style/Row.Title" android:layout_marginTop="12dp" android:accessibilityHeading="false" android:accessibilityLiveRegion="polite" android:gravity="center" android:textSize="22sp" />
+                <TextView android:id="@+id/now_about" style="@style/Row" android:layout_marginTop="6dp" android:gravity="center" android:textSize="15sp" />
+                <Button android:id="@+id/save_routine" style="@style/Chip" android:layout_marginTop="16dp" android:text="@string/save_routine" />
+                <LinearLayout android:id="@+id/examples" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:gravity="center_horizontal" android:orientation="vertical" />
+                <LinearLayout android:id="@+id/routines_card" style="@style/Card" android:layout_marginTop="28dp">
+                    <TextView style="@style/Row.Title" android:text="@string/routines" android:textSize="16sp" />
+                    <LinearLayout android:id="@+id/routines" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+
+    <LinearLayout android:id="@+id/composer" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginHorizontal="16dp" android:layout_marginBottom="12dp" android:background="@drawable/composer" android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="20dp" android:paddingTop="4dp" android:paddingEnd="4dp" android:paddingBottom="4dp">
+        <EditText android:id="@+id/request" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:background="@null" android:hint="@string/request_hint" android:imeOptions="actionSend" android:importantForAutofill="no" android:inputType="textCapSentences" android:minHeight="48dp" android:textColor="@color/text" android:textColorHint="@color/text_3" android:textSize="16sp" />
+        <ImageButton android:id="@+id/go" style="@style/Icon" android:background="@drawable/round_dark" android:contentDescription="@string/go" android:src="@drawable/send" />
+    </LinearLayout>
+</LinearLayout>

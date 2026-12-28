@@ -15,6 +15,8 @@ sealed interface Cmd {
     data class Open(val target: String) : Cmd
     data class Search(val words: String) : Cmd
     data class Wait(val ms: Long) : Cmd
+    /** A tool of a connected server: "notes.search", and its arguments in JSON. */
+    data class Use(val tool: String, val args: String) : Cmd
     data class Plan(val text: String) : Cmd
     data class Note(val text: String) : Cmd
     data class Done(val text: String) : Cmd
@@ -70,6 +72,7 @@ fun parseLine(raw: String): Pair<Cmd, Boolean>? {
         "open" -> rest(line).takeIf { it.isNotBlank() }?.let { Cmd.Open(it) }
         "search" -> rest(line).takeIf { it.isNotBlank() }?.let { Cmd.Search(it) }
         "wait" -> w.getOrNull(1)?.lowercase()?.removeSuffix("ms")?.toLongOrNull()?.let { Cmd.Wait(it.coerceIn(50, 5000)) }
+        "use" -> Regex("^use +\"?([^\\s\"{]+)\"? *(\\{.*\\})?$", RegexOption.IGNORE_CASE).find(line)?.groupValues?.let { (_, tool, args) -> Cmd.Use(tool, args.ifEmpty { "{}" }) }
         "plan" -> Cmd.Plan(rest(line))
         "note" -> Cmd.Note(rest(line))
         "done" -> Cmd.Done(rest(line))
@@ -91,6 +94,7 @@ fun stepLine(c: Cmd, risky: Boolean = false): String = when (c) {
     is Cmd.Open -> "open \"${c.target}\""
     is Cmd.Search -> "search \"${c.words}\""
     is Cmd.Wait -> "wait ${c.ms}"
+    is Cmd.Use -> "use ${c.tool} ${c.args}"
     is Cmd.Plan -> "plan \"${c.text}\""
     is Cmd.Note -> "note \"${c.text}\""
     is Cmd.Done -> "done \"${c.text}\""
@@ -274,4 +278,11 @@ fun webAddress(target: String): String? {
 }
 
 fun saysStop(said: String) = words(said).joinToString(" ") in setOf("stop", "cancel", "stop it", "never mind", "nevermind", "stop that", "please stop")
-fun saysYes(said: String) = words(said).joinToString(" ") in setOf("yes", "yeah", "yep", "do it", "go ahead", "yes do it", "yes please")
+/** [open]: the microphone stays on, so a "yeah" may be meant for someone else. */
+fun saysYes(said: String, open: Boolean = false) = words(said).joinToString(" ") in if (open) setOf("yes do it") else setOf("yes", "yeah", "yep", "do it", "go ahead", "yes do it", "yes please")
+
+private val NOT_FOR_PAYING = setOf("com.whatsapp", "com.whatsapp.w4b", "in.amazon.mShop.android.shopping", "com.flipkart.android", "com.truecaller")
+private val BANKING = setOf("bank", "banking", "upi", "bhim", "yono", "imobile", "paytm", "phonepe")
+
+/** An app that pays: Paraglide switches itself off there. [upi]: it takes upi://pay links. Some chat and shop apps do too, but are for more than that. */
+fun isPayApp(pkg: String, label: String, upi: Boolean): Boolean = pkg !in NOT_FOR_PAYING && (upi || words(label).any { it in BANKING } || pkg.split('.').any { it in BANKING })

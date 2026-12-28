@@ -55,7 +55,7 @@ data class Routine(val name: String, val says: String, val steps: List<String>, 
             for (s in steps) {
                 val (c, risky) = parseLine(s) ?: continue
                 if (c is Cmd.Note || c is Cmd.Plan || c is Cmd.Done || c == Cmd.See) continue
-                if (c is Cmd.Click || c is Cmd.Look) {
+                if (c is Cmd.Click || c is Cmd.Look || c is Cmd.Use) {
                     cut = true
                     break
                 }
