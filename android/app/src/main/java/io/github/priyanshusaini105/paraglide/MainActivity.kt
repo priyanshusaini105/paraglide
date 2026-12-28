@@ -41,12 +41,12 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        PhoneService.on?.onStatus = { refresh() }
+        PhoneService.onStatus = { refresh() }
         refresh()
     }
 
     override fun onPause() {
-        PhoneService.on?.onStatus = null
+        PhoneService.onStatus = null
         super.onPause()
     }
 
@@ -61,13 +61,22 @@ class MainActivity : Activity() {
     private fun refresh() {
         val phone = PhoneService.on
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        fun step(title: Int, text: Int, done: Boolean) = at<TextView>(title).setText(getString(if (done) R.string.step_done else R.string.step_todo, getString(text)))
-        step(R.id.step_key, R.string.step_key, store.hasKey)
-        step(R.id.step_mic, R.string.step_mic, mic)
-        step(R.id.step_access, R.string.step_access, phone != null)
-        at<View>(R.id.allow_mic).visibility = if (mic) View.GONE else View.VISIBLE
-        at<View>(R.id.go).isEnabled = phone != null && store.hasKey
-        at<View>(R.id.speak).isEnabled = phone != null && store.hasKey
+        fun show(id: Int, on: Boolean) {
+            at<View>(id).visibility = if (on) View.VISIBLE else View.GONE
+        }
+        fun step(title: Int, text: Int, body: Int, done: Boolean) = at<TextView>(title).run {
+            setText(getString(if (done) R.string.step_done else R.string.step_todo, getString(text)))
+            if (tag != done) show(body, !done) // folds when it's done, and stays as the user left it after that
+            tag = done
+            setOnClickListener { show(body, !done || !at<View>(body).isShown) }
+        }
+        step(R.id.step_key, R.string.step_key, R.id.body_key, store.hasKey)
+        step(R.id.step_mic, R.string.step_mic, R.id.body_mic, mic)
+        step(R.id.step_access, R.string.step_access, R.id.body_access, phone != null)
+        show(R.id.allow_mic, !mic)
+        // Typing works without the microphone.
+        show(R.id.ask_card, phone != null && store.hasKey)
+        show(R.id.routines_card, phone != null && store.hasKey)
         at<View>(R.id.save_routine).visibility = if (phone?.canSave == true) View.VISIBLE else View.GONE
         at<TextView>(R.id.now).text = phone?.status.orEmpty()
 

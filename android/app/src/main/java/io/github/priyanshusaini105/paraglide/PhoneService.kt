@@ -39,6 +39,8 @@ class PhoneService : AccessibilityService(), Phone {
         /** The running service, when it is switched on. */
         @Volatile var on: PhoneService? = null
             private set
+        /** For the app's own screen. Here and not in the service: the screen can be there first. */
+        var onStatus: (() -> Unit)? = null
         const val MAX_NODES = 2500
     }
 
@@ -59,7 +61,6 @@ class PhoneService : AccessibilityService(), Phone {
     /** What the main screen shows too. */
     var status = ""
         private set
-    var onStatus: (() -> Unit)? = null
 
     override fun onServiceConnected() {
         store = Store(this)
@@ -75,6 +76,7 @@ class PhoneService : AccessibilityService(), Phone {
 
     override fun onDestroy() {
         on = null
+        onStatus?.invoke()
         stop()
         if (::voice.isInitialized) voice.close()
         worker.shutdownNow()

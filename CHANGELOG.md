@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Android:** a cleaner screen in the desktop's colors. Finished setup steps fold up, and the request box shows once the app is ready.
+- Android: step 3 no longer looks undone after Android restarts the app with Accessibility on.
+
 ## v0.4.0
 
 - **macOS preview:** screen, mouse, keys, microphone, apps, Metal speech and the Mac keychain. Checked live on

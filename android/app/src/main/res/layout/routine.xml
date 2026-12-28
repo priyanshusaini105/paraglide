@@ -4,9 +4,9 @@
     android:layout_height="wrap_content"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingVertical="8dp">
+    android:paddingTop="12dp">
 
-    <TextView android:id="@+id/name" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" />
-    <Button android:id="@+id/use" style="?android:attr/buttonBarButtonStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/use" />
-    <Button android:id="@+id/delete" style="?android:attr/buttonBarButtonStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/delete" />
+    <TextView android:id="@+id/name" style="@style/Row" android:layout_width="0dp" android:layout_marginTop="0dp" android:layout_weight="1" android:textColor="@color/text" />
+    <Button android:id="@+id/use" style="@style/Button" android:layout_width="wrap_content" android:layout_marginStart="8dp" android:layout_marginTop="0dp" android:text="@string/use" />
+    <Button android:id="@+id/delete" style="@style/Button" android:layout_width="wrap_content" android:layout_marginStart="8dp" android:layout_marginTop="0dp" android:text="@string/delete" />
 </LinearLayout>
