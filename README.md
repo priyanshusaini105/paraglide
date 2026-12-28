@@ -26,7 +26,7 @@ It's an open alternative to voice computer-use agents like OpenAI's Skydive, and
 affiliated with OpenAI. Linux first (GNOME on Wayland); Windows and macOS as previews.
 
 **Website: [priyanshusaini105.github.io/paraglide](https://priyanshusaini105.github.io/paraglide/)** ·
-**Status: public beta (v0.3).** Every design choice is backed by a measurement in
+**Status: public beta (v0.4).** Every design choice is backed by a measurement in
 [bench/RESULTS.md](bench/RESULTS.md).
 
 ## What it can do
