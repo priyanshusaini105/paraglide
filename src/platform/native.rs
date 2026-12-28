@@ -410,15 +410,23 @@ pub async fn selftest() -> Result<()> {
     println!("pointer: ok");
     std::fs::write("/tmp/paraglide-check.txt", "")?;
     run("open", &["-a", "TextEdit", "/tmp/paraglide-check.txt"])?;
-    pause(4000).await;
     let text = "Hello, Mac: 19 × 6 = 114";
-    d.type_text(text).await?;
-    pause(500).await;
-    d.press(&combo("ctrl+a")).await?;
-    pause(200).await;
-    d.press(&combo("ctrl+c")).await?;
-    pause(500).await;
-    let got = String::from_utf8_lossy(&run("pbpaste", &[])?.stdout).to_string();
+    let mut got = String::new();
+    // TextEdit can take a while to open the first time: try again, over what is there.
+    for _ in 0..4 {
+        pause(4000).await;
+        d.press(&combo("ctrl+a")).await?;
+        d.type_text(text).await?;
+        pause(500).await;
+        d.press(&combo("ctrl+a")).await?;
+        pause(200).await;
+        d.press(&combo("ctrl+c")).await?;
+        pause(500).await;
+        got = String::from_utf8_lossy(&run("pbpaste", &[])?.stdout).to_string();
+        if got == text {
+            break;
+        }
+    }
     anyhow::ensure!(got == text, "typed {text:?}, copied {got:?}");
     println!("typing, ctrl+a and ctrl+c (as Cmd): ok");
     Ok(())
