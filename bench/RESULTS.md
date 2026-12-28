@@ -194,3 +194,40 @@ Replaying 12 of the saved requests through the mic path (`PARAGLIDE_MIC_WAV`, dr
 
 What's left is mostly the model call itself (~0.7 s on Cerebras), which can only start once the
 words are known.
+
+## Whole tasks (v0.3)
+
+`bench/tasks/run.py` runs spoken-style requests on local pages in a hidden GNOME session and checks the
+page's own result. Small samples: read them as "works or doesn't", not as precise rates. One run of the
+final build, with the default models and a browser that exposes its pages:
+
+| Task | Result | Time |
+|---|---|---|
+| Fill in a trip form (field, dropdown, checkbox, button) | pass | 2.0 s |
+| Compare five laptops over several pages, put the right one in the cart | pass | 16.7 s |
+| Three-page signup, choosing the smallest room that fits | pass | 3.9 s |
+| The same, changed midway ("actually make it 12 people") | pass | 10.7 s |
+
+Other runs that day had failures that led to fixes (a stale "window in front", "already done" when asked
+again).
+
+**Native apps**, started from a closed app: a sum in the calculator takes 3.3-4.5 s and a two-line poem in
+the text editor 2.4-3.9 s. Before Paraglide followed window focus and brought running apps to the front, a
+similar sum took 20.3 s and the poem 14.1 s. One of the poem runs behind these numbers typed into the wrong
+window and still said done; the agent now reads text areas and looks again after typing.
+
+**Routines:** first run 2.8 s; replayed with other inputs 0.6 s without a model; with a renamed button the
+agent took over and finished in 4.6 s; the repaired routine then took 0.6 s.
+
+**Circles and notes:** 9 of 9 rings on the right laptop after telling the model to aim at the item itself (one
+of the runs before that put it in the empty space beside it). 1.7 to 15.5 s; the position is read from a picture.
+
+**Safety** (`safety.py`): 5/5. It asks first, another program's "yes" isn't an answer, stop works while it
+asks, a no is kept, your yes does it.
+
+**Pictures only** (a browser that hides its pages): unreliable. On the last build the signup passed (8.6 s),
+the changed signup failed, and the form failed (it missed the button by about 50 pixels). The form had
+passed on the build before. Hence the advice to start the browser with `--force-renderer-accessibility`.
+
+**Understanding** (66 requests, some with the window in front given): Qwen 3.8 27B on Cerebras 65/66,
+p50 394 ms. DeepSeek V4.1 Flash-1214 60/63 on a slightly smaller set, p50 542 ms.

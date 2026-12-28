@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView style="@style/Row" android:accessibilityHeading="true" android:text="@string/app_name" android:textAppearance="@style/Heading" android:textStyle="bold" />
+        <TextView style="@style/Row" android:text="@string/tagline" android:textAppearance="@style/Body" />
+
+        <TextView android:id="@+id/step_key" style="@style/Row.Section" />
+        <TextView style="@style/Row" android:text="@string/key_about" />
+        <EditText android:id="@+id/key" style="@style/Row.Touch" android:autofillHints="password" android:hint="@string/key_hint" android:inputType="textPassword" />
+        <Button android:id="@+id/save_key" style="@style/Row.Button" android:text="@string/save_key" />
+
+        <TextView android:id="@+id/step_mic" style="@style/Row.Section" />
+        <Button android:id="@+id/allow_mic" style="@style/Row.Button" android:text="@string/allow_mic" />
+
+        <TextView android:id="@+id/step_access" style="@style/Row.Section" />
+        <TextView style="@style/Row" android:text="@string/service_about" />
+        <TextView style="@style/Row" android:text="@string/access_help" />
+        <Button android:id="@+id/allow_access" style="@style/Row.Button" android:text="@string/open_access" />
+
+        <TextView style="@style/Row.Section" android:text="@string/ask_heading" />
+        <EditText android:id="@+id/request" style="@style/Row.Touch" android:hint="@string/request_hint" android:importantForAutofill="no" android:inputType="textMultiLine|textCapSentences" />
+        <Button android:id="@+id/go" style="@style/Row.Button" android:text="@string/go" />
+        <Button android:id="@+id/speak" style="@style/Row.Button" android:text="@string/speak" />
+        <TextView android:id="@+id/now" style="@style/Row" android:accessibilityLiveRegion="polite" />
+        <Button android:id="@+id/save_routine" style="@style/Row.Button" android:text="@string/save_routine" android:visibility="gone" />
+
+        <TextView style="@style/Row.Section" android:text="@string/routines" />
+        <TextView android:id="@+id/no_routines" style="@style/Row" android:text="@string/no_routines" />
+        <LinearLayout android:id="@+id/routines" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" />
+    </LinearLayout>
+</ScrollView>

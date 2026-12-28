@@ -19,6 +19,7 @@ pub mod commands;
 pub mod instant;
 pub mod memory;
 pub mod prompts;
+pub mod routines;
 pub mod understand;
 pub mod verify;
 
@@ -29,13 +30,22 @@ use self::prompts::*;
 use self::understand::Understood;
 use crate::app::bridge::*;
 use crate::llm::{Client, Coords, Spec};
+use crate::platform::elements::{self, Pressed, Screen};
 use crate::platform::{state_dir, Desktop};
 use crate::voice::stt::{wav_bytes, Local};
 use crate::voice::*;
 
-const MAX_TURNS: usize = 15;
-const MAX_COMMANDS: usize = 6; // per turn
-const MAX_TIME: Duration = Duration::from_secs(180);
+const MAX_TURNS: usize = 40;
+const MAX_COMMANDS: usize = 12; // per turn: a whole form at once
+const MAX_TIME: Duration = Duration::from_secs(600);
+/// Takes over once when the usual planner is stuck: 100% of clicks right in bench/RESULTS.md, but slower.
+const STRONGER: &str = "openrouter:anthropic/claude-haiku-5.5";
+/// Reads the element list: the cheapest that does the tasks in bench/tasks.
+const PLANNER: &str = "openrouter:deepseek/deepseek-v4.1-flash-1214";
+/// Takes over for a turn that needs the picture: clicking by position takes better eyes.
+const SEER: &str = STRONGER;
+/// How long a step by name waits for its element to show up.
+const APPEAR: Duration = Duration::from_millis(2500);
 const MAX_EDGE: u32 = 1280;
 
 /// A point the planner gave, in the desktop's own coordinates, kept on screen.
@@ -101,8 +111,12 @@ impl Log {
 
 /// Newest frame, downscaled to a long edge of 1280 px, as JPEG. Returns (jpeg, width, height).
 fn screenshot(d: &Desktop) -> Result<(Vec<u8>, u32, u32)> {
+    frame_jpeg(&d.latest)
+}
+
+pub(crate) fn frame_jpeg(latest: &crate::platform::Latest) -> Result<(Vec<u8>, u32, u32)> {
     let (w, h, rgba) = {
-        let latest = d.latest.lock().unwrap();
+        let latest = latest.lock().unwrap();
         let f = latest.as_ref().context("no screen frame yet")?;
         (f.width, f.height, f.to_rgba())
     };
@@ -145,6 +159,17 @@ struct Ctx<'a> {
     check: Option<(u64, String, tokio::task::JoinHandle<Result<(bool, Duration)>>)>,
     /// Speech heard while a request runs, already being understood, oldest first.
     ahead: Vec<Ahead>,
+    /// Typed lines taken in while something ran (their ids), and whether one changed the running request.
+    typed: u64,
+    changed: bool,
+    /// `find_front` had its one go.
+    nudged: bool,
+    /// The tip about reading pages by name was given.
+    tipped: bool,
+    /// The running request came from another program (MCP).
+    remote: bool,
+    /// The last request the screen agent finished and its steps: what "save this" saves.
+    last_done: Option<(String, Vec<String>)>,
     /// You ticked "don't ask again this session": risky steps run without asking until restart.
     allow_all: bool,
 }
@@ -164,10 +189,13 @@ const MESSAGING: &[&str] = &["chat", "message", "send", "reply", "email", "mail"
 /// In a request to message someone, Enter or clicking Send sends it: ask first.
 fn sends_message(request: &str, cmd: &Cmd) -> bool {
     let req = crate::agent::memory::words(request);
-    let about = req.iter().any(|w| MESSAGING.contains(&w.as_str()));
+    // "Text" as in Text Editor or a text field isn't a message.
+    let thing = |i: usize| req[i] == "text" && req.get(i + 1).is_some_and(|n| ["editor", "file", "files", "field", "box", "document"].contains(&n.as_str()));
+    let about = (0..req.len()).any(|i| MESSAGING.contains(&req[i].as_str()) && !thing(i));
     let sends = match cmd {
         Cmd::Press(k) => k.to_lowercase().contains("enter"),
-        Cmd::Click { label, .. } => label.to_lowercase().contains("send"),
+        Cmd::Type(t) | Cmd::Fill { text: t, .. } => t.contains('\n'), // a line break is an Enter
+        Cmd::Click { label, .. } | Cmd::Tap { name: label, .. } => label.to_lowercase().contains("send"),
         _ => false,
     };
     about && sends
@@ -210,24 +238,59 @@ impl Ctx<'_> {
         match event {
             Event::Spoken { id, audio, ended } if id != self.utt => match self.hear(&audio) {
                 Ok((text, raw, stt)) if !text.is_empty() => {
-                    let running = format!("- \"{}\": still running", self.request);
-                    let prev = Some(self.context().map_or(running.clone(), |c| format!("{c}\n{running}")));
-                    let (c, t, b) = (client.clone(), text.clone(), self.browser.clone());
-                    let task = Some(tokio::spawn(crate::agent::understand::understand(c, t, b, prev)));
-                    self.ahead.push(Ahead { id, task, understood: None, acted: false });
-                    self.pending.push_back(Event::Heard { id, text, raw, audio, ended, stt });
+                    self.heard_meanwhile(id, text, raw, audio, ended, stt, client);
                 }
                 Ok((_, raw, _)) => self.log.event(self.req, "ignored_noise", json!({"raw": raw})),
                 Err(_) => {}
             },
             Event::Typed(t) if t.trim().is_empty() => {}
+            Event::Typed(t) if matches!(t.trim().to_lowercase().trim_end_matches(['.', '!']), "stop" | "cancel") => STOP.store(true, Ordering::Relaxed),
+            // Typed while it works counts like speech: it can stop or change what is running.
+            Event::Typed(text) => {
+                self.typed += 1;
+                self.heard_meanwhile((1 << 40) + self.typed, text.clone(), text, Vec::new(), Instant::now(), Duration::ZERO, client);
+            }
             other => self.pending.push_back(other),
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn heard_meanwhile(&mut self, id: u64, text: String, raw: String, audio: Vec<f32>, ended: Instant, stt: Duration, client: &Client) {
+        let running = format!("- \"{}\": still running", self.request);
+        let prev = Some(self.context().map_or(running.clone(), |c| format!("{c}\n{running}")));
+        let (c, t, b) = (client.clone(), text.clone(), self.browser.clone());
+        let task = Some(tokio::spawn(crate::agent::understand::understand(c, t, b, prev)));
+        self.ahead.push(Ahead { id, task, understood: None, acted: false });
+        self.pending.push_back(Event::Heard { id, text, raw, audio, ended, stt });
+    }
+
+    /// What interrupted the running task, when it changes the task rather than ending it: it is
+    /// taken out of the queue and becomes part of the request.
+    fn take_change(&mut self) -> Option<String> {
+        let a = self.ahead.iter().position(|a| a.acted && a.understood.as_ref().is_some_and(|u| u.instead && !u.stop))?;
+        let id = self.ahead.remove(a).id;
+        let p = self.pending.iter().position(|e| matches!(e, Event::Heard { id: i, .. } if *i == id))?;
+        let Some(Event::Heard { text, .. }) = self.pending.remove(p) else { return None };
+        println!("  changed on the way: {text:?}");
+        self.log.event(self.req, "changed", json!({"text": text}));
+        self.request = format!("{} -- then they said: {text}", self.request);
+        self.changed = true;
+        Some(text)
     }
 
     /// Did something said since this request started ask to stop it, or correct it? Then whatever
     /// was said before that is dropped too: the stop or correction comes next.
     async fn stop_asked(&mut self) -> bool {
+        if STOP.swap(false, Ordering::Relaxed) {
+            // Stop means all of it: what other programs have waiting goes too.
+            for e in std::mem::take(&mut self.pending) {
+                match e {
+                    Event::Task { reply, .. } => drop(reply.send(json!({"how": "interrupted", "summary": "Stopped before it started."}))),
+                    e => self.pending.push_back(e),
+                }
+            }
+            return true;
+        }
         let mut by = None;
         for a in &mut self.ahead {
             if let Some(h) = a.task.as_mut().filter(|h| h.is_finished()) {
@@ -262,15 +325,53 @@ impl Ctx<'_> {
         false
     }
 
+    /// Let the screen react: until frames stop coming for `still`, at least `min` and at most `max`.
+    /// Some: it was stopped meanwhile, and why.
+    async fn settle(&mut self, client: &Client, min: Duration, still: Duration, max: Duration) -> Option<&'static str> {
+        let (t, mut frames, mut since) = (Instant::now(), *self.d.frames.lock().unwrap(), Instant::now());
+        while t.elapsed() < max {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            if self.taken_over() {
+                println!("  STOPPED: you took over (moved the mouse, a screen corner, or Esc twice)");
+                return Some("kill_switch");
+            }
+            while let Ok(ev) = self.events.try_recv() {
+                self.intake(client, ev);
+            }
+            if self.stop_asked().await {
+                return Some("interrupted");
+            }
+            let f = *self.d.frames.lock().unwrap();
+            if f != frames {
+                (frames, since) = (f, Instant::now());
+            } else if t.elapsed() >= min && since.elapsed() >= still {
+                break;
+            }
+        }
+        None
+    }
+
     /// Wait for a yes: typed y/yes, or spoken yes/yeah/do it/go ahead.
     async fn confirm(&mut self) -> bool {
         println!("    Do it? Say \"yes\" or type y. Anything else skips.");
-        let answer = match self.events.recv().await {
+        let event = loop {
+            tokio::select! {
+                e = self.events.recv() => match e {
+                    // Another program's request is never the answer: only you can allow a step.
+                    Some(e @ Event::Task { .. }) => self.pending.push_back(e),
+                    e => break e,
+                },
+                _ = tokio::time::sleep(Duration::from_millis(100)) => if STOP.load(Ordering::Relaxed) {
+                    return false; // the loop that runs the steps sees STOP next
+                },
+            }
+        };
+        let answer = match event {
             Some(Event::Typed(t)) => t,
             Some(Event::Spoken { audio, .. }) => self.hear(&audio).map(|h| h.0).unwrap_or_default(),
             Some(Event::Heard { text, .. }) => text,
             Some(Event::Partial { .. }) => return self.confirm_again().await,
-            None => String::new(),
+            Some(Event::Task { .. }) | None => String::new(),
         };
         let a = answer.to_lowercase();
         let a = a.trim().trim_end_matches(['.', '!']);
@@ -301,10 +402,30 @@ impl Ctx<'_> {
         self.d.in_corner() || (self.live && self.d.user_took_over())
     }
 
+    /// No window has announced itself since the start: let go of the focus and take it back (the
+    /// overview, open and closed), so the one in front does. Once.
+    async fn find_front(&mut self) {
+        if !self.live || self.nudged || WINDOW_UP.load(Ordering::Relaxed) || !elements::front_unknown() {
+            return;
+        }
+        self.nudged = true;
+        for _ in 0..2 {
+            if let Some(k) = keysyms("super") {
+                let _ = self.d.press(&k).await;
+            }
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+    }
+
     async fn make_room(&self) {
         if self.live && WINDOW_UP.swap(false, Ordering::Relaxed) {
             ui_send(json!({"event": "__hide"}));
             tokio::time::sleep(Duration::from_millis(300)).await;
+            // The window behind it gets the focus and says so.
+            let t = Instant::now();
+            while elements::following() && elements::front().is_none() && t.elapsed() < Duration::from_millis(600) {
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
         }
     }
 
@@ -317,12 +438,15 @@ impl Ctx<'_> {
         let mut confirmed = Value::Null;
         if risky {
             println!("  ! risky: {cmd:?}{}", if flagged { " (flagged by the model)" } else { "" });
-            if self.live && self.allow_all {
+            // Shortcuts you chose are for your own requests: another program's always wait for you.
+            if self.live && self.allow_all && !self.remote {
                 println!("    allowed: you said don't ask again this session");
                 confirmed = json!(true);
             } else if self.live {
-                let wait = crate::app::settings::countdown();
-                self.log.event(self.req, "ask", json!({"line": line, "cmd": format!("{cmd:?}"), "countdown_s": wait}));
+                let wait = if self.remote { 0 } else { crate::app::settings::countdown() };
+                let window = elements::snapshot().await.map(|s| s.window).unwrap_or_default();
+                self.log.event(self.req, "ask", json!({"line": line, "cmd": format!("{cmd:?}"), "countdown_s": wait,
+                    "window": window, "request": self.request, "remote": self.remote}));
                 // With a countdown set (Settings), the step goes ahead unless you skip it in time.
                 let ok = match wait {
                     0 => self.confirm().await,
@@ -332,6 +456,10 @@ impl Ctx<'_> {
                     }),
                 };
                 confirmed = json!(ok);
+                // The bar took clicks while it asked. It must let go before the step clicks, or it gets that click.
+                ui_send(json!({"event": "answered"}));
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                self.d.arm(); // the mouse moved to answer, not to take over
             } else {
                 println!("    dry-run: would ask before doing it");
             }
@@ -357,6 +485,73 @@ impl Ctx<'_> {
         result
     }
 
+    /// Start an app, or bring it to the front when it is running: GNOME leaves a running app's window
+    /// behind the one in use ("... is ready"), so switch to it the way a person does, by its name in the overview.
+    async fn open_app(&self, id: &str, what: &str) -> Result<()> {
+        let target = Target::App(id.to_string());
+        if !elements::following() || elements::overview().await.is_none() {
+            return launch(&target);
+        }
+        let name = instant::apps().iter().find(|(i, _)| i == id).map_or(what, |(_, n)| n);
+        let before = elements::front();
+        let old = elements::snapshot().await.unwrap_or_default();
+        if before.as_ref().is_some_and(|(_, app)| is_app(app, id, name)) {
+            return launch(&target);
+        }
+        if !is_running(id, name).await {
+            launch(&target)?;
+            if new_front(&before, Duration::from_secs(4)).await {
+                elements::changed_from(&old, Duration::from_millis(1200)).await;
+                return Ok(());
+            }
+        }
+        self.switch_to(name).await?;
+        elements::changed_from(&old, Duration::from_millis(1200)).await;
+        Ok(())
+    }
+
+    /// Open a web page, and bring the browser forward when it was running behind another window.
+    async fn open_url(&self, url: &Target) -> Result<()> {
+        launch(url)?;
+        let Some((id, name)) = default_browser() else { return Ok(()) };
+        if !elements::following() || elements::overview().await.is_none() {
+            return Ok(());
+        }
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_millis(1500) {
+            if elements::front().is_some_and(|(_, app)| is_app(&app, &id, &name)) {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        // Not running yet: it comes to the front by itself once it has started.
+        if is_running(&id, &name).await { self.switch_to(&name).await } else { Ok(()) }
+    }
+
+    /// Switch to a running app by its name in GNOME's overview.
+    async fn switch_to(&self, name: &str) -> Result<()> {
+        if elements::overview().await != Some(true) {
+            self.d.press(&keysyms("super").context("super")?).await?;
+        }
+        // Never type the name into anything but the overview.
+        let t = Instant::now();
+        while elements::overview().await != Some(true) {
+            if t.elapsed() > Duration::from_secs(1) {
+                bail!("{name} is open but could not be brought to the front");
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        self.d.type_text(name).await?;
+        tokio::time::sleep(Duration::from_millis(600)).await; // the search results
+        self.d.press(&keysyms("enter").context("enter")?).await?;
+        if !new_front(&None, Duration::from_secs(3)).await {
+            let _ = self.d.press(&keysyms("escape").context("escape")?).await;
+            bail!("{name} did not come to the front");
+        }
+        Ok(())
+    }
+
     async fn execute(&self, cmd: &Cmd, coords: Coords, size: (u32, u32)) -> Result<()> {
         let d = self.d;
         match cmd {
@@ -364,6 +559,7 @@ impl Ctx<'_> {
                 let (px, py) = screen_point(d, coords, size, (*x, *y));
                 glide_to(px, py, label, true).await;
                 d.click(px, py, *how).await?;
+                tokio::time::sleep(Duration::from_millis(120)).await; // the focus moves before anything is typed
             }
             Cmd::Drag { from, to } => {
                 let (from, to) = (screen_point(d, coords, size, *from), screen_point(d, coords, size, *to));
@@ -373,28 +569,104 @@ impl Ctx<'_> {
             Cmd::Wait(ms) => tokio::time::sleep(Duration::from_millis(*ms)).await,
             Cmd::Point { x, y, label } => {
                 let (px, py) = screen_point(d, coords, size, (*x, *y));
-                glide_to(px, py, label, false).await;
+                ui_send(json!({"event": "__ink", "x": px, "y": py, "text": label}));
             }
-            Cmd::Type(t) => d.type_text(t).await?,
+            Cmd::Tap { role, name, nth } => {
+                let e = elements::find(role, name, *nth, APPEAR).await?;
+                if let Pressed::FocusedNeedsEnter = elements::press(&e).await? {
+                    d.press(&keysyms("enter").context("enter")?).await?;
+                }
+            }
+            Cmd::Fill { role, name, nth, text } => {
+                let e = elements::find(role, name, *nth, APPEAR).await?;
+                if !elements::fill(&e, text).await? {
+                    for _ in 0..2 {
+                        tokio::time::sleep(Duration::from_millis(60)).await; // the focus lands
+                        d.press(&keysyms("ctrl+a").context("ctrl+a")?).await?;
+                        match text.is_empty() {
+                            true => d.press(&keysyms("backspace").context("backspace")?).await?,
+                            false => d.type_text(text).await?,
+                        }
+                        if elements::arrived(&e, text).await {
+                            return Ok(());
+                        }
+                    }
+                    bail!("the field \"{name}\" doesn't hold the text after typing it");
+                }
+            }
+            Cmd::TapN(n) | Cmd::FillN(n, _) => bail!("there is no element {n}"),
+            Cmd::Type(t) => {
+                d.type_text(t).await?;
+                // Keys land after the call: the next click must not take the focus from them.
+                tokio::time::sleep(Duration::from_millis(120 + 3 * t.chars().count().min(200) as u64)).await;
+            }
             Cmd::Press(k) => d.press(&keysyms(k).with_context(|| format!("unknown key {k}"))?).await?,
             Cmd::Scroll(n) => d.scroll(*n).await?,
             Cmd::Open(what) => {
-                launch(&open_target(what).with_context(|| format!("no app or website called {what:?}"))?)?;
+                match open_target(what).with_context(|| format!("no app or website called {what:?}"))? {
+                    Target::App(id) => self.open_app(&id, what).await?,
+                    url => self.open_url(&url).await?,
+                }
             }
-            Cmd::Search(q) => launch(&Target::Url(google_url(q)))?,
-            Cmd::Done(_) | Cmd::Look(_) | Cmd::Show(_) => {}
+            Cmd::Search(q) => self.open_url(&Target::Url(google_url(q))).await?,
+            Cmd::Done(_) | Cmd::Look(_) | Cmd::Show(_) | Cmd::Note(_) | Cmd::Plan(_) | Cmd::See => {}
         }
         Ok(())
     }
+}
+
+/// Does the running app `app` belong to this desktop file? GNOME Web is "web" in the menu and
+/// "epiphany" when it runs, so its id (org.gnome.Epiphany) counts too.
+fn is_app(app: &str, id: &str, name: &str) -> bool {
+    elements::same_app(app, name) || elements::same_app(app, id.rsplit('.').next().unwrap_or(id))
+}
+
+async fn is_running(id: &str, name: &str) -> bool {
+    elements::running(name).await || elements::running(id.rsplit('.').next().unwrap_or(id)).await
+}
+
+/// Wait until another window than `before` is in front.
+async fn new_front(before: &Option<(String, String)>, max: Duration) -> bool {
+    let t = Instant::now();
+    while t.elapsed() < max {
+        let now = elements::front();
+        if now.is_some() && now != *before {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    false
 }
 
 fn ms(d: Duration) -> String {
     format!("{} ms", d.as_millis())
 }
 
-/// The screenshot agent. Returns how it ended (for the log) and the model's summary if any.
-async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: Instant) -> Result<(&'static str, String)> {
-    let mut history: Vec<String> = Vec::new();
+/// Enough named elements to work without a picture.
+fn by_name(s: &Screen) -> bool {
+    !hides_its_pages(s) && (s.rich() || s.items.len() >= 5)
+}
+
+/// A Chromium browser started without accessibility: its buttons show, its page doesn't.
+fn hides_its_pages(s: &Screen) -> bool {
+    cfg!(target_os = "linux") && !s.page && ["Brave", "Google Chrome", "Chromium", "Microsoft Edge", "Vivaldi"].iter().any(|b| s.window.ends_with(b))
+}
+
+/// Did this step press, type or fill something, so that the screen has changed since the model saw it?
+fn pressed(step: &str) -> bool {
+    ["tap", "fill", "type", "click", "double", "rightclick", "drag"].contains(&step.split_whitespace().next().unwrap_or_default())
+}
+
+/// The screen agent: look, act, repeat. It reads the window's elements by name and takes a picture
+/// only when that isn't enough. `history` is what was already done for this request.
+/// Returns how it ended (for the log) and the model's summary if any.
+async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, mut history: Vec<String>, t0: Instant) -> Result<(&'static str, String)> {
+    let mut main = spec.clone();
+    let (mut want_picture, mut stuck) = (false, false);
+    let mut plan = String::new();
+    let change = |t: String| format!("THE USER INTERRUPTED: \"{t}\". From here on do what they want now; undo what no longer fits.");
+    // Every (screen, steps) so far: the same steps on the same screen go nowhere, however long the loop is.
+    let mut tried: Vec<(String, Vec<String>)> = Vec::new();
     let mut last_turn: Vec<String> = Vec::new();
     let turns = if cx.live { MAX_TURNS } else { 1 };
     for turn in 1..=turns {
@@ -403,24 +675,37 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
             return Ok(("time_limit", String::new()));
         }
         let (jpeg, w, h) = screenshot(cx.d)?;
+        let screen = if cx.guide { Screen::default() } else { elements::snapshot().await.unwrap_or_default() };
+        let listed = !screen.items.is_empty();
+        let picture = cx.guide || want_picture || !by_name(&screen);
+        want_picture = false;
+        if picture && !cx.guide && !cx.tipped && hides_its_pages(&screen) {
+            cx.tipped = true;
+            println!("  tip: {} doesn't let Paraglide read its pages, so it works from pictures (slower). See: paraglide doctor", screen.window);
+            cx.log.event(cx.req, "tip", json!({"window": screen.window}));
+        }
+        let at = history.len();
         let shot = cx.log.save(format!("{:03}-turn{turn}.jpg", cx.req), &jpeg);
         let done_so_far = if history.is_empty() { String::new() } else { format!("\nAlready done:\n{}", history.join("\n")) };
         cx.turns = turn as u32;
-        let earlier = cx.context().map_or(String::new(), |c| format!("\nTheir earlier requests (oldest first), for what this one leaves out:\n{c}"));
-        let words = if cx.request.is_empty() || cx.request == said { String::new() } else { format!("\nTheir own words: \"{}\"", cx.request) };
-        let user = format!("Request: {said}{words}{earlier}{done_so_far}{}", cx.memory.hints(said));
+        let (earlier, again) = earlier_for(&cx.recent, if cx.request.is_empty() { said } else { &cx.request });
+        let words = if cx.request.is_empty() || cx.request == said { String::new() } else { format!("\n(understood as: {said})") };
+        let user = format!("Request: {}{words}{again}{earlier}{done_so_far}{}", if words.is_empty() { said } else { &cx.request }, cx.memory.hints(said)) + &if listed { format!("\n\n{}", screen.listing_after(&history)) } else { String::new() };
+        let user = if plan.is_empty() { user } else { format!("{user}\n\nYour plan: {plan}") };
+        let spec = if picture && main.label() == PLANNER { Spec::parse(SEER)? } else { main.clone() };
         let (tx, mut rx) = unbounded_channel();
         let t_turn = Instant::now();
-        let system = if cx.guide { guide_prompt(spec.coords, w, h) } else { system_prompt(spec.coords, w, h, &cx.browser) };
-        let stream = client.chat_stream(spec, &system, &user, Some(&jpeg), Some(tx));
+        let system = if cx.guide { guide_prompt(spec.coords, w, h) } else { system_prompt(spec.coords, w, h, &cx.browser, listed, picture) };
+        let stream = client.chat_stream(&spec, &system, &user, picture.then_some(&jpeg[..]), Some(tx));
         let exec = async {
-            let (mut n, mut summary, mut stopped, mut interrupted, mut this_turn) = (0, None, false, false, Vec::new());
+            let (mut n, mut summary, mut stopped, mut interrupted, mut this_turn, mut see) = (0, None, false, false, Vec::<String>::new(), false);
             enum Next {
                 Line(String),
                 Event(Event),
                 Tick,
                 End,
             }
+            let mut open: Option<String> = None;
             loop {
                 let next = tokio::select! {
                     l = rx.recv() => l.map_or(Next::End, Next::Line),
@@ -428,7 +713,11 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
                     _ = tokio::time::sleep(Duration::from_millis(100)) => Next::Tick,
                 };
                 let line = match next {
-                    Next::End => break,
+                    // Cut off inside a quote: use what came, once.
+                    Next::End => match open.take() {
+                        Some(l) => l,
+                        None => break,
+                    },
                     Next::Event(ev) => {
                         cx.intake(client, ev);
                         continue;
@@ -440,7 +729,10 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
                         }
                         continue;
                     }
-                    Next::Line(l) => l,
+                    Next::Line(l) => match whole_line(&mut open, l.trim()) {
+                        Some(l) => l,
+                        None => continue,
+                    },
                 };
                 let line = line.trim().to_string();
                 if line.is_empty() {
@@ -450,7 +742,46 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
                     println!("  ? not a command: {line}");
                     continue;
                 };
+                let (cmd, line) = match resolve(cmd, &screen) {
+                    Ok(c @ (Cmd::Tap { .. } | Cmd::Fill { .. })) => {
+                        let l = stored(&c, flagged);
+                        (c, l)
+                    }
+                    Ok(c) => (c, line),
+                    Err(e) => {
+                        println!("  ? {line}: {e}");
+                        history.push(format!("FAILED {line}: {e}"));
+                        n += 1;
+                        continue;
+                    }
+                };
+                match &cmd {
+                    Cmd::See => {
+                        see = true;
+                        break;
+                    }
+                    Cmd::Note(t) => {
+                        println!("  note: {t}");
+                        cx.log.event(cx.req, "note", json!({"text": t}));
+                        history.push(line.clone());
+                        this_turn.push(line);
+                        n += 1; // it may be all this turn does; twice the same is going in circles
+                        continue;
+                    }
+                    Cmd::Plan(t) => {
+                        println!("  plan: {t}");
+                        cx.log.event(cx.req, "plan", json!({"text": t}));
+                        plan = t.clone();
+                        continue;
+                    }
+                    _ => {}
+                }
                 if let Cmd::Done(s) = &cmd {
+                    // Said before seeing what its presses did ("Next" pressed, two pages to go): look first.
+                    if cx.live && this_turn.iter().any(|s| pressed(s)) {
+                        println!("  checking the screen before calling it done");
+                        break;
+                    }
                     println!("  done: {s}   (+{} since you finished)", ms(t0.elapsed()));
                     summary = Some(s.clone());
                     break;
@@ -470,20 +801,30 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
                         cx.steps.push(line.clone());
                         history.push(line);
                     }
+                    Ok(false) if cx.live => {
+                        history.push(format!("THE USER SAID NO to: {line}. Don't do it another way; do the rest without it, or finish with done"));
+                        n += 1;
+                        break;
+                    }
                     Ok(false) => {}
-                    Err(e) => println!("    failed: {e:#}"),
+                    Err(e) => {
+                        println!("    failed: {e:#}");
+                        history.push(format!("FAILED {line}: {e:#}"));
+                        n += 1;
+                        break; // the rest of the reply counted on it
+                    }
                 }
                 n += 1;
             }
-            (n, summary, stopped, interrupted, this_turn)
+            (n, summary, stopped, interrupted, this_turn, see)
         };
-        let (streamed, (n, summary, stopped, interrupted, this_turn)) = tokio::join!(stream, exec);
+        let (streamed, (n, summary, stopped, interrupted, this_turn, see)) = tokio::join!(stream, exec);
         let s = streamed?;
         println!("  turn {turn}: planner first line {} · reply {}", ms(s.first_line), ms(t_turn.elapsed()));
         cx.log.event(
             cx.req,
             "turn",
-            json!({"turn": turn, "planner": spec.label(), "screenshot": shot, "size": [w, h], "prompt": user, "reply": s.text,
+            json!({"turn": turn, "planner": spec.label(), "screenshot": shot, "size": [w, h], "elements": screen.items.len(), "picture": picture, "prompt": user, "reply": s.text,
                    "first_token_ms": s.first_token.as_millis() as u64, "first_line_ms": s.first_line.as_millis() as u64,
                    "reply_ms": t_turn.elapsed().as_millis() as u64}),
         );
@@ -492,6 +833,12 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
             return Ok(("kill_switch", String::new()));
         }
         if interrupted {
+            if let Some(t) = cx.take_change() {
+                history.push(change(t));
+                tried.clear();
+                last_turn.clear();
+                continue;
+            }
             println!("  stopped: you said stop or corrected it");
             return Ok(("interrupted", String::new()));
         }
@@ -501,37 +848,48 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
         if !cx.live {
             return Ok(("dry_run", String::new()));
         }
-        if n == 0 {
-            return Ok(("no_commands", String::new()));
+        // What each screen said, so facts from a page left behind aren't lost when the model takes no notes.
+        let saw = screen.gist();
+        if !saw.is_empty() && !history.contains(&saw) {
+            history.insert(at, saw);
+        }
+        if see && !picture {
+            want_picture = true;
+            continue;
         }
         let no_coords = |v: &Vec<String>| v.iter().map(|s| crate::agent::memory::strip_coords(s)).collect::<Vec<_>>();
-        if no_coords(&this_turn) == no_coords(&last_turn) {
-            println!("  stopped: the same steps again, they are not working");
-            return Ok(("repeating", String::new()));
+        let state = (screen.listing(), no_coords(&this_turn));
+        let again = n > 0 && (no_coords(&this_turn) == no_coords(&last_turn) || (listed && tried.iter().filter(|t| **t == state).count() >= 2));
+        tried.push(state);
+        if n == 0 || again {
+            if stuck {
+                println!("  stopped: {}", if again { "the same steps again, they are not working" } else { "it had nothing more to try" });
+                return Ok((if again { "repeating" } else { "no_commands" }, String::new()));
+            }
+            // Once: a better model, with the picture, told that this didn't work.
+            stuck = true;
+            want_picture = true;
+            tried.clear();
+            if main.vendor == "openrouter" {
+                main = Spec::parse(STRONGER)?;
+            }
+            println!("  stuck: trying once more with {}", main.label());
+            cx.log.event(cx.req, "stuck", json!({"turn": turn, "planner": main.label()}));
+            history.push("FAILED: you are going in circles; these steps were already done and did not help. Do something you have not tried".into());
         }
+        let press = this_turn.iter().any(|s| pressed(s));
         last_turn = this_turn;
-        // Let the screen react: wait until frames stop coming for 400 ms (pages load at their own
-        // pace), at most 3 s. The corner and new requests still stop us.
-        let (t, mut frames, mut still) = (Instant::now(), *cx.d.frames.lock().unwrap(), Instant::now());
-        while t.elapsed() < Duration::from_secs(3) {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            if cx.taken_over() {
-                println!("  STOPPED: you took over (moved the mouse, a screen corner, or Esc twice)");
-                return Ok(("kill_switch", String::new()));
+        if let Some(why) = cx.settle(client, Duration::from_millis(if picture { 400 } else { 150 }), Duration::from_millis(if picture { 300 } else { 180 }), Duration::from_secs(3)).await {
+            if let Some(t) = cx.take_change() {
+                history.push(change(t));
+                tried.clear();
+                last_turn.clear();
+                continue;
             }
-            while let Ok(ev) = cx.events.try_recv() {
-                cx.intake(client, ev);
-            }
-            if cx.stop_asked().await {
-                println!("  stopped: you said stop or corrected it");
-                return Ok(("interrupted", String::new()));
-            }
-            let f = *cx.d.frames.lock().unwrap();
-            if f != frames {
-                (frames, still) = (f, Instant::now());
-            } else if t.elapsed() >= Duration::from_millis(300) && still.elapsed() >= Duration::from_millis(400) {
-                break;
-            }
+            return Ok((why, String::new()));
+        }
+        if listed && press {
+            elements::changed_from(&screen, Duration::from_millis(1200)).await;
         }
     }
     println!("  stopped: {turns} turns without done");
@@ -558,7 +916,7 @@ fn ends_before(events: &[Value], req: u64) -> Vec<String> {
 pub async fn agent_replay(args: &[String]) -> Result<()> {
     let [session, req, ..] = args else { bail!("usage: agent-replay SESSION REQ [--planner vendor:model]") };
     let req: u64 = req.parse()?;
-    let planner = args.iter().position(|a| a == "--planner").and_then(|i| args.get(i + 1)).map_or("openrouter:google/gemini-3.5-flash-lite", String::as_str);
+    let planner = args.iter().position(|a| a == "--planner").and_then(|i| args.get(i + 1)).map_or(SEER, String::as_str);
     let dir = state_dir().join("logs").join(session);
     let events: Vec<Value> = std::fs::read_to_string(dir.join("events.jsonl"))?.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
     let at = |ev: &str| events.iter().find(|e| e["req"] == req && e["event"] == ev);
@@ -591,15 +949,19 @@ pub async fn agent_replay(args: &[String]) -> Result<()> {
         None => format!("Request: {said}{words}{earlier}"),
     };
     println!("{user}\n---");
-    let system = if show.is_some() { guide_prompt(spec.coords, img.width(), img.height()) } else { system_prompt(spec.coords, img.width(), img.height(), &browser) };
+    let system = if show.is_some() { guide_prompt(spec.coords, img.width(), img.height()) } else { system_prompt(spec.coords, img.width(), img.height(), &browser, false, true) };
     let reply = Client::new()?.chat(&spec, &system, &user, Some(&jpeg)).await?;
     println!("{}\n({} ms)", reply.text.trim(), reply.latency.as_millis());
     Ok(())
 }
 
 pub async fn run(args: &[String]) -> Result<()> {
+    if let Err(e) = elements::watch().await {
+        println!("can't follow which window is in front, so the agent works from pictures: {e:#}");
+    }
+    let _ = crate::app::bridge::WATCHING.set(());
     let mut live = false;
-    let mut planner = "openrouter:google/gemini-3.5-flash-lite".to_string();
+    let mut planner = PLANNER.to_string();
     let mut whisper = "small".to_string();
     let mut i = 0;
     while i < args.len() {
@@ -625,7 +987,10 @@ pub async fn run(args: &[String]) -> Result<()> {
     // Names Whisper otherwise mishears ("DeepSeq", "deep-sick"), and a warm-up so the first request isn't slow.
     stt.prompt = Some("Open Chrome. Search for the latest DeepSeek model. Go to GitHub dot com. Open Brave. Scroll down. Press enter.".into());
     stt.transcribe(&vec![0.0; RATE])?;
-    println!("speech-to-text: local whisper {whisper} ({}), loaded in {}", if cfg!(feature = "gpu") { "GPU" } else { "CPU" }, ms(t));
+    println!("speech-to-text: local whisper {whisper} ({}), loaded in {}", if stt.on_gpu { "GPU" } else { "CPU" }, ms(t));
+    if cfg!(feature = "gpu") && !stt.on_gpu {
+        println!("the graphics memory is nearly full, so speech runs on the CPU (slower); close some apps and restart to use the GPU");
+    }
     let d = Desktop::start().await?;
     d.wait_frame(Duration::from_secs(5)).await?;
     let client = Client::new()?;
@@ -639,15 +1004,19 @@ pub async fn run(args: &[String]) -> Result<()> {
     log.event(
         0,
         "session",
-        json!({"planner": spec.label(), "understand": crate::agent::understand::MODEL, "coords": format!("{:?}", spec.coords), "whisper": whisper, "gpu": cfg!(feature = "gpu"),
+        json!({"planner": spec.label(), "understand": crate::agent::understand::MODEL, "coords": format!("{:?}", spec.coords), "whisper": whisper, "gpu": stt.on_gpu,
                "live": live, "screen": [d.logical.0, d.logical.1], "end_silence_ms": END_SILENCE_MS, "version": env!("CARGO_PKG_VERSION")}),
     );
     crate::app::settings::LIVE.store(live, Ordering::Relaxed);
     crate::app::settings::init();
     ui_send(crate::app::settings::snapshot());
+    ui_send(routines::event(&routines::load()));
 
     let (tx, mut events) = unbounded_channel();
     let _ = TYPED.set(tx.clone());
+    if let Err(e) = crate::app::control::serve(d.latest.clone()) {
+        println!("other programs (MCP) can't reach this session: {e:#}");
+    }
     let listener = Listener::start(tx.clone())?;
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
@@ -708,6 +1077,12 @@ pub async fn run(args: &[String]) -> Result<()> {
         guide: false,
         check: None,
         ahead: Vec::new(),
+        last_done: None,
+        typed: 0,
+        changed: false,
+        remote: false,
+        tipped: false,
+        nudged: false,
         allow_all: false,
     };
     // While you talk, the newest transcript is understood in the background (one call at a time),
@@ -738,6 +1113,14 @@ pub async fn run(args: &[String]) -> Result<()> {
                 cx.req += 1;
                 log.event(cx.req, "typed", json!({"text": line}));
                 handle(&mut cx, &client, &spec, &line, None, Instant::now()).await;
+            }
+            Event::Task { text, reply } => {
+                cx.req += 1;
+                log.event(cx.req, "typed", json!({"text": text, "from": "another program"}));
+                cx.remote = true;
+                let outcome = handle(&mut cx, &client, &spec, &text, None, Instant::now()).await;
+                cx.remote = false;
+                let _ = reply.send(outcome);
             }
             Event::Partial { id, audio, settled } => {
                 // Only the newest partial matters; skip this one if more of the utterance is waiting.
@@ -823,7 +1206,8 @@ pub async fn run(args: &[String]) -> Result<()> {
                 held = None;
                 let ahead = cx.ahead.iter().position(|a| a.id == id).map(|p| cx.ahead.remove(p));
                 // Worked before with position-free steps: replay it, no model call to wait for.
-                if talked.ran.is_empty() && cx.memory.replay(&said).is_some() && !(live && cx.memory.rephrase_of_last(&said, unix_ms())) {
+                let known = routines::save_request(&said).is_some() || routines::find(&said).is_some() || (cx.memory.replay(&said).is_some() && !(live && cx.memory.rephrase_of_last(&said, unix_ms())));
+                if talked.ran.is_empty() && known {
                     println!("  heard: {said:?}   (end of speech +{} · speech-to-text {})", ms(waited), ms(dt));
                     handle(&mut cx, &client, &spec, &said, None, ended).await;
                     println!("\nlistening: just speak, or type a command (q quits)");
@@ -889,7 +1273,8 @@ async fn run_cmds(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, cmds: Vec<(Cmd
         if let Cmd::Look(goal) | Cmd::Show(goal) = &cmd {
             cx.guide = matches!(cmd, Cmd::Show(_));
             println!("  screenshot agent{}: {goal:?}", if cx.guide { " (guide: shows, never acts)" } else { "" });
-            let r = agent(cx, client, spec, goal, t0).await.unwrap_or_else(|e| {
+            let done = cx.steps.clone();
+            let r = agent(cx, client, spec, goal, done, t0).await.unwrap_or_else(|e| {
                 println!("  error: {e:#}");
                 cx.log.event(cx.req, "error", json!({"error": format!("{e:#}")}));
                 ("error", String::new())
@@ -898,16 +1283,37 @@ async fn run_cmds(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, cmds: Vec<(Cmd
         }
         let line = step_line(&cmd);
         match cx.act(&line, &cmd, flagged, spec.coords, (1, 1), t0).await {
-            Ok(true) => cx.steps.push(step_line(&cmd)),
+            Ok(true) => cx.steps.push(stored(&cmd, flagged)),
             Ok(false) => {}
+            // It doesn't fit the screen any more: the agent takes over from here.
+            Err(e) if cx.live => {
+                println!("    failed: {e:#}; the screen agent takes over");
+                cx.log.event(cx.req, "handoff", json!({"step": line, "error": format!("{e:#}")}));
+                let mut done = cx.steps.clone();
+                done.push(format!("FAILED {line}: {e:#}"));
+                let goal = cx.request.clone();
+                let r = agent(cx, client, spec, &goal, done, t0).await.unwrap_or_else(|e| {
+                    cx.log.event(cx.req, "error", json!({"error": format!("{e:#}")}));
+                    ("error", String::new())
+                });
+                return (true, r);
+            }
             Err(e) => {
                 println!("    failed: {e:#}");
                 return (false, ("error", String::new()));
             }
         }
+        if cx.taken_over() {
+            return (false, ("kill_switch", String::new()));
+        }
         // Let each step land before the next; a page or app that is opening needs longer.
-        if i + 1 < n {
-            let slow = matches!(cmd, Cmd::Open(_) | Cmd::Search(_)) || matches!(&cmd, Cmd::Press(k) if k.contains("enter"));
+        if i + 1 < n && cx.live && matches!(cmd, Cmd::Tap { .. }) {
+            // The next step may name something the old screen has too: wait for the new one.
+            if let Some(why) = cx.settle(client, Duration::from_millis(120), Duration::from_millis(120), Duration::from_secs(2)).await {
+                return (false, (why, String::new()));
+            }
+        } else if i + 1 < n {
+            let slow = matches!(&cmd, Cmd::Open(w) if !elements::following() || matches!(open_target(w), Some(Target::Url(_)))) || matches!(cmd, Cmd::Search(_)) || matches!(&cmd, Cmd::Press(k) if k.contains("enter"));
             if cx.pause(client, Duration::from_millis(if slow { 1500 } else { 150 })).await {
                 println!("  stopped: you said stop or corrected it");
                 return (false, ("interrupted", String::new()));
@@ -915,6 +1321,16 @@ async fn run_cmds(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, cmds: Vec<(Cmd
         }
     }
     (false, ("done", String::new()))
+}
+
+/// The earlier requests as the planner sees them. The same request before this one is left out: a
+/// "done" next to it made the model answer "already done" when it was asked to do it again.
+fn earlier_for(recent: &VecDeque<String>, said: &str) -> (String, &'static str) {
+    let same = |r: &str| r.trim_start_matches('"').split_once("\": ").is_some_and(|(q, _)| same_text(q, said));
+    let rest: Vec<String> = recent.iter().filter(|r| !same(r)).map(|r| format!("- {r}")).collect();
+    let again = if rest.len() < recent.len() { "\nThey asked this before and want it done again now, from what is in front of them. Old results elsewhere don't count." } else { "" };
+    let earlier = if rest.is_empty() { String::new() } else { format!("\nTheir earlier requests (oldest first), only for what this one leaves out:\n{}", rest.join("\n")) };
+    (earlier, again)
 }
 
 /// Same words, ignoring case and punctuation.
@@ -944,18 +1360,26 @@ fn joined(held: &Option<(String, Instant)>, heard: &str) -> String {
 
 /// Run one request and log how it ended: replayed from memory, or understood (given, or asked
 /// for now) into direct commands, handing over to the screenshot agent at `look`.
-async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, understood: Option<Understood>, t0: Instant) {
+async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, understood: Option<Understood>, t0: Instant) -> Value {
+    STOP.store(false, Ordering::Relaxed);
+    cx.changed = false;
+    if let Some(name) = routines::save_request(said) {
+        return save_last(cx, &name);
+    }
     (cx.steps, cx.turns, cx.request) = (Vec::new(), 0, said.to_string());
     cx.live = crate::app::settings::LIVE.load(Ordering::Relaxed); // the panel can switch it
     cx.apply_check(false).await;
     if cx.d.in_corner() {
         println!("  mouse is in a corner (kill switch): move it away first");
         cx.log.event(cx.req, "end", json!({"request": said, "how": "kill_switch_already_on"}));
-        return;
+        return json!({"how": "kill_switch", "summary": "The mouse is in a screen corner, which stops Paraglide. Move it away first."});
     }
     cx.d.arm();
+    cx.find_front().await;
     let quick = instant(said, cx.last_scroll.filter(|(_, at)| at.elapsed() < Duration::from_secs(15)).map(|(n, _)| n));
-    let replay = quick.clone().or_else(|| cx.memory.replay(said).filter(|_| !(cx.live && cx.memory.rephrase_of_last(said, unix_ms()))));
+    let routine = routines::find(said);
+    let by_routine = routine.as_ref().map(|(r, values)| r.steps_with(values));
+    let replay = by_routine.or_else(|| quick.clone()).or_else(|| cx.memory.replay(said).filter(|_| !(cx.live && cx.memory.rephrase_of_last(said, unix_ms()))));
     let u = match (&replay, understood) {
         (Some(_), _) => Understood::default(),
         (None, Some(u)) => u,
@@ -967,9 +1391,16 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
             Err(e) => {
                 println!("  could not understand it: {e:#}");
                 cx.log.event(cx.req, "error", json!({"error": format!("{e:#}")}));
-                return;
+                cx.log.event(cx.req, "end", json!({"request": said, "route": "", "how": "error", "summary": "", "total_ms": t0.elapsed().as_millis() as u64, "steps": []}));
+                return json!({"how": "error", "summary": format!("could not understand it: {e:#}")});
             }
         },
+    };
+    // The same request again is a request, however well the last one went.
+    let u = if u.feedback.is_some() && cx.memory.rephrase_of_last(said, unix_ms()) {
+        Understood { cmds: vec![(Cmd::Look(said.to_string()), false)], ..Default::default() }
+    } else {
+        u
     };
     // "That's wrong" / "perfect" is a verdict on the previous request, not a command.
     if let Some(r) = u.feedback {
@@ -977,15 +1408,17 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
             println!("  noted: {req:?} {}", if r > 0.0 { "worked" } else { "did not work" });
             cx.log.event(cx.req, "feedback", json!({"for": req, "reward": r}));
         }
-        return;
+        cx.log.event(cx.req, "ignored", json!({"text": said}));
+        return json!({"how": "feedback"});
     }
     if u.ignore || u.wait || (replay.is_none() && u.cmds.is_empty()) {
         println!("  (not a request: {said:?})");
         cx.log.event(cx.req, "ignored", json!({"text": said}));
-        return;
+        return json!({"how": "ignored", "summary": "That wasn't a request."});
     }
     // Saying the same thing again right after it "finished" means it didn't work.
-    if cx.live && cx.memory.rephrase_of_last(said, unix_ms()) {
+    // (Not with a routine: that is the same task with other words filled in.)
+    if cx.live && routine.is_none() && cx.memory.rephrase_of_last(said, unix_ms()) {
         if let Some(req) = cx.memory.rescore_last(-1.0, "rephrased") {
             println!("  learned: the last attempt at {req:?} did not work");
             cx.log.event(cx.req, "feedback", json!({"for": req, "reward": -1.0, "why": "rephrased"}));
@@ -994,13 +1427,17 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
     cx.make_room().await;
     let (route, (how, summary)) = if let Some(steps) = replay {
         // An instant command, or it worked last time with position-free steps: no model at all.
-        let route = if quick.is_some() { "instant" } else { "learned" };
+        let route = if routine.is_some() { "routine" } else if quick.is_some() { "instant" } else { "learned" };
         println!("  {route} (no model) -> {}   (+{})", steps.join(" / "), ms(t0.elapsed()));
         let cmds: Vec<(Cmd, bool)> = steps.iter().filter_map(|s| parse_line(s)).collect();
         if let Some(n) = cmds.iter().rev().find_map(|(c, _)| if let Cmd::Scroll(n) = c { Some(*n) } else { None }) {
             cx.last_scroll = Some((n, Instant::now()));
         }
-        (route, run_cmds(cx, client, spec, cmds, t0).await.1)
+        let (looked, r) = run_cmds(cx, client, spec, cmds, t0).await;
+        if let Some((r0, _)) = routine.as_ref().filter(|_| cx.live && r.0 == "done") {
+            keep_routine(cx, r0, said, looked && !steps.iter().any(|s| s.starts_with("look")), t0.elapsed().as_millis() as u64);
+        }
+        (route, r)
     } else {
         println!("  understood -> {}   (+{})", u.cmds.iter().map(|(c, _)| format!("{c:?}")).collect::<Vec<_>>().join(" / "), ms(t0.elapsed()));
         let (looked, r) = run_cmds(cx, client, spec, u.cmds, t0).await;
@@ -1009,18 +1446,26 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
     };
     println!("  total {}", ms(t0.elapsed()));
     let total_ms = t0.elapsed().as_millis() as u64;
-    cx.log.event(cx.req, "end", json!({"request": said, "route": route, "how": how, "summary": summary, "total_ms": total_ms, "steps": cx.steps}));
+    // What it did answers the changed request, not the first words: remember it as that.
+    let whole = cx.request.clone();
+    let said = if cx.changed { whole.as_str() } else { said };
+    let savable = !cx.changed && cx.live && how == "done" && route == "agent" && routines::Routine::learn("", said, &cx.steps).is_ok();
+    let outcome = json!({"request": said, "route": route, "how": how, "summary": summary, "total_ms": total_ms, "steps": cx.steps, "savable": savable});
+    cx.log.event(cx.req, "end", outcome.clone());
+    if savable {
+        cx.last_done = Some((said.to_string(), cx.steps.clone()));
+    }
     speak(&summary);
     // Only live runs teach anything (in dry-run nothing happened on screen).
-    let outcome = if summary.is_empty() { cx.steps.join("; ") } else { summary.clone() };
-    cx.recent.push_back(format!("\"{said}\": {how}{}", if outcome.is_empty() { String::new() } else { format!(" ({outcome})") }));
+    let came = if summary.is_empty() { cx.steps.join("; ") } else { summary.clone() };
+    cx.recent.push_back(format!("\"{said}\": {how}{}", if came.is_empty() { String::new() } else { format!(" ({came})") }));
     if cx.recent.len() > 4 {
         cx.recent.pop_front();
     }
     if cx.live {
         let id = unix_ms();
         // A second look at the screen, in the background: a wrong "done" must not teach the loop.
-        if how == "done" && route == "agent" {
+        if how == "done" && route == "agent" && !cx.steps.iter().any(|s| s.starts_with("point")) {
             if let Ok((jpeg, _, _)) = screenshot(cx.d) {
                 let (client, request, summary) = (client.clone(), said.to_string(), summary.clone());
                 let h = tokio::spawn(async move { crate::agent::verify::verify_done(&client, "jev", &request, &summary, &jpeg).await });
@@ -1038,6 +1483,44 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
             reward: reward_for(how),
             session: cx.session.clone(),
         });
+    }
+    outcome
+}
+
+/// "Save this": keep the last thing the screen agent finished as a routine.
+fn save_last(cx: &mut Ctx<'_>, name: &str) -> Value {
+    let saved = match &cx.last_done {
+        Some((request, steps)) => routines::Routine::learn(name, request, steps).and_then(|r| routines::save(r.clone()).map(|_| r)),
+        None => Err(anyhow::anyhow!("nothing to save yet: do something on the screen first, then say \"save this\"")),
+    };
+    let (how, summary) = match saved {
+        Ok(r) => ("done", format!("Saved. Say \"{}\" to run it.", r.says)),
+        Err(e) => ("error", format!("Not saved: {e:#}")),
+    };
+    println!("  {summary}");
+    cx.log.event(cx.req, "end", json!({"request": cx.request, "route": "save", "how": how, "summary": summary, "total_ms": 0, "steps": []}));
+    speak(&summary);
+    json!({"how": how, "summary": summary})
+}
+
+/// A routine finished: count it, and when the agent had to finish it, keep the steps that worked.
+fn keep_routine(cx: &Ctx<'_>, old: &routines::Routine, said: &str, repaired: bool, total_ms: u64) {
+    let better = repaired.then(|| routines::Routine::learn(&old.name, said, &cx.steps).ok()).flatten().filter(|r| memory::words(&r.says) == memory::words(&old.says));
+    if let Some(r) = &better {
+        println!("  the routine {:?} learned the steps that work now", old.name);
+        cx.log.event(cx.req, "routine_repaired", json!({"name": old.name, "steps": r.steps}));
+    }
+    let r = routines::change(|all| {
+        if let Some(r) = all.iter_mut().find(|r| r.name == old.name) {
+            (r.runs, r.last_ms) = (r.runs + 1, total_ms);
+            if let Some(b) = better {
+                r.steps = b.steps;
+            }
+        }
+        Ok(())
+    });
+    if let Err(e) = r {
+        eprintln!("routines: {e:#}");
     }
 }
 
@@ -1101,10 +1584,31 @@ mod tests {
     }
 
     #[test]
+    fn steps_by_name() {
+        let mut screen = Screen::default();
+        assert!(resolve(Cmd::TapN(1), &screen).is_err());
+        for line in ["tap button \"Find trips\"", "tap link \"Next\" #2", "fill field \"City\" = \"San \"Jo\" Se\"", "fill field#3 \"\" = \"x\"", "note \"A: 420\"", "see"] {
+            let (cmd, _) = parse_line(line).expect(line);
+            assert_eq!(step_line(&cmd), line);
+        }
+        assert_eq!(parse_line("tap 12 RISKY"), Some((Cmd::TapN(12), true)));
+        assert_eq!(parse_line("tap [12]"), Some((Cmd::TapN(12), false)));
+        assert_eq!(parse_line("fill 3 \"New York\""), Some((Cmd::FillN(3, "New York".into()), false)));
+        assert_eq!(stored(&parse_line("tap button \"Send\"").unwrap().0, true), "tap button \"Send\" RISKY");
+        assert!(is_risky(&Cmd::Tap { role: "button".into(), name: "Place order".into(), nth: 0 }, false));
+        assert!(sends_message("Chat with Sam", &Cmd::Tap { role: "button".into(), name: "Send".into(), nth: 0 }));
+        screen.window = "x".into();
+        let click = Cmd::Click { x: 1.0, y: 2.0, label: "Go".into(), how: ClickKind::Left };
+        assert_eq!(resolve(click.clone(), &screen), Ok(click), "nothing by that name: the position stays");
+    }
+
+    #[test]
     fn risk_check() {
         assert!(is_risky(&Cmd::Click { x: 0.0, y: 0.0, label: "Send".into(), how: ClickKind::Left }, false));
         assert!(is_risky(&Cmd::Press("shift+delete".into()), false));
         assert!(sends_message("Chat with Sam", &Cmd::Press("enter".into())));
+        assert!(!sends_message("Open Text Editor and write a poem", &Cmd::Press("enter".into())));
+        assert!(sends_message("text Sam from the text editor", &Cmd::Press("enter".into())));
         assert!(!sends_message("go to google.com", &Cmd::Press("enter".into())));
         assert!(is_risky(&Cmd::Scroll(1), true));
         assert!(!is_risky(&Cmd::Click { x: 0.0, y: 0.0, label: "Search".into(), how: ClickKind::Left }, false));
@@ -1112,5 +1616,53 @@ mod tests {
         assert_eq!(parse_line("drag 1 2 300 400"), Some((Cmd::Drag { from: (1.0, 2.0), to: (300.0, 400.0) }, false)));
         assert_eq!(parse_line("wait 300ms"), Some((Cmd::Wait(300), false)));
         assert_eq!(parse_line(&step_line(&Cmd::Click { x: 5.0, y: 6.0, label: "File".into(), how: ClickKind::Right })).map(|c| c.0), Some(Cmd::Click { x: 5.0, y: 6.0, label: "File".into(), how: ClickKind::Right }));
+    }
+
+    #[test]
+    fn hidden_pages_and_same_apps() {
+        let mut s = Screen { window: "Shop - Brave".into(), ..Default::default() };
+        assert!(cfg!(windows) || hides_its_pages(&s));
+        s.page = true; // a short page is still a page
+        assert!(!hides_its_pages(&s));
+        assert!(elements::same_app("gnome-text-editor", "Text Editor") && elements::same_app("Brave Browser", "brave"));
+        assert!(!elements::same_app("gnome-calculator", "Text Editor") && !elements::same_app("", "Files"));
+    }
+
+    #[test]
+    fn asking_again_does_it_again() {
+        let recent = VecDeque::from(["\"sign up Dana\": done (Signed up)".to_string(), "\"open the shop\": done".to_string()]);
+        let (earlier, again) = earlier_for(&recent, "Sign up Dana.");
+        assert!(!earlier.contains("Dana") && earlier.contains("shop") && !again.is_empty());
+        assert!(earlier_for(&recent, "sign up Sam").1.is_empty());
+    }
+
+    #[test]
+    fn text_over_several_lines() {
+        let read = |lines: &[&str]| {
+            let mut open = None;
+            let v: Vec<String> = lines.iter().filter_map(|l| whole_line(&mut open, l)).collect();
+            (v, open)
+        };
+        let (v, open) = read(&["type \"The sea,", "it calls\"", "done \"Wrote it\""]);
+        assert_eq!((v.len(), open), (2, None));
+        assert_eq!(parse_line(&v[0]), Some((Cmd::Type("The sea,\nit calls".into()), false)));
+        assert_eq!(read(&["tap 3", "done 13\" laptop found\""]).0.len(), 2);
+        // Its line break presses Enter, which sends a chat message.
+        assert!(sends_message("Tell Sam hello", &Cmd::Type("hi\nthere".into())));
+        assert!(!sends_message("Write a poem", &Cmd::Type("hi\nthere".into())));
+    }
+
+    #[test]
+    fn unsaved_work_is_never_dropped_silently() {
+        for b in ["Discard", "Don't Save", "Don’t save", "Close without Saving", "Overwrite"] {
+            assert!(is_risky(&Cmd::Tap { role: "button".into(), name: b.into(), nth: 0 }, false), "{b}");
+        }
+        assert!(!is_risky(&Cmd::Tap { role: "button".into(), name: "Save".into(), nth: 0 }, false));
+    }
+
+    #[test]
+    fn pointing_is_never_replayed() {
+        assert!(matches!(parse_line("point 10 20 \"The cheapest\""), Some((Cmd::Point { .. }, false))));
+        assert!(by_position("point 10 20 \"The cheapest\""));
     }
 }

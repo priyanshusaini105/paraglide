@@ -26,8 +26,24 @@ It's an open alternative to voice computer-use agents like OpenAI's Skydive, and
 affiliated with OpenAI. Linux first (GNOME on Wayland), Windows as a preview, macOS later.
 
 **Website: [priyanshusaini105.github.io/paraglide](https://priyanshusaini105.github.io/paraglide/)** ·
-**Status: public beta (v0.1).** Every design choice is backed by a measurement in
+**Status: public beta (v0.3).** Every design choice is backed by a measurement in
 [bench/RESULTS.md](bench/RESULTS.md).
+
+## What it can do
+
+- **Finish real tasks.** It plans, reads the screen, decides, fills in forms, compares options and
+  checks the result. Say something midway ("actually make it 12 people") and it changes course.
+- **Press things by name.** On Linux it reads buttons, fields and links from the desktop's accessibility
+  tree, so most steps need no screenshot. It falls back to pictures when an app exposes nothing.
+- **Show you.** "Show me where the settings are" or "circle the cheapest one": it circles things and
+  writes short notes on the screen. A small bar at the top says what it is doing and gives its answers.
+- **Save a task and replay it.** Say "save this" after a task that worked. It becomes a routine with
+  inputs, replays in under a second without a model, and hands over to the agent when a step no longer fits.
+- **Work with other agents over MCP.** See [Use it from another agent](#use-it-from-another-agent-mcp).
+- **Android (untested on a phone).** [`android/`](android/README.md) has an app that controls the phone
+  itself by voice. It builds and its unit tests pass, but nobody has run it on a device yet.
+
+<p align="center"><img src="assets/bar.png" width="720" alt="The floating bar with a written answer, and a circle with a note beside the cheapest laptop on a page"></p>
 
 ## Download
 
@@ -147,6 +163,38 @@ The first run asks GNOME for permission to share the screen and control input. A
 - **You take over:** move the mouse yourself and a live run stops (on Windows, Esc twice too). A
   screen corner always stops it.
 
+### Let it read your browser's pages (Linux)
+
+Chrome, Brave, Edge and other Chromium browsers hide their pages from the accessibility tree unless
+you start them with a flag. Without it, Paraglide works from pictures: slower and much less reliable.
+
+```sh
+brave --force-renderer-accessibility
+```
+
+`paraglide doctor` checks the browser you have open and says how to make it permanent.
+
+## Use it from another agent (MCP)
+
+`paraglide mcp` lets Claude Code, Cursor or any MCP client use the running app. Start Paraglide, then:
+
+```sh
+claude mcp add paraglide -- /path/to/paraglide mcp
+```
+
+Tools: `run_task`, `list_routines`, `run_routine`, `see_screen`, `status`, `stop`. A risky step still
+waits for **your** OK on the computer: another program can't answer for you.
+
+## Models
+
+| Job | Default | Why |
+|---|---|---|
+| Understanding what you said | Qwen 3.8 27B on Cerebras | 65/66 on our test requests, about 0.4 s |
+| Working from the list of named elements | DeepSeek V4.1 Flash-1214 | cheapest one that finished every test task |
+| Working from a picture, or when stuck | Claude Haiku 5.5 | sees the screen |
+
+Change the screen agent with `--planner PROVIDER:MODEL`. Numbers are in [bench/RESULTS.md](bench/RESULTS.md).
+
 ## How it works
 
 <p align="center"><img src="assets/architecture.svg" width="900" alt="Architecture: speech is detected and transcribed on your machine, one fast model call turns it into commands, which run instantly, replay a learned sequence, or go to a screen agent; a check scores each request and feeds what worked back"></p>
@@ -156,12 +204,12 @@ The first run asks GNOME for permission to share the screen and control input. A
    "open Spotify") run instantly with no model at all. Anything else takes one fast model call
    that turns what you said into commands; it starts on partial transcripts while you're still
    talking.
-3. **Act.** Simple commands run at once. Anything that needs the screen goes to a screenshot
-   agent that looks, acts and repeats until it's done. Risky steps wait for your OK.
+3. **Act.** Simple commands run at once. Anything that needs the screen goes to the screen
+   agent, which reads the window's named elements (or a picture), acts and repeats until it's done. Risky steps wait for your OK.
 4. **Learn.** Every live request is checked and scored, so what worked is reused next time.
 
-While it acts, the app window minimizes itself so it doesn't cover what it's working on. A dark
-dock at the top of the screen shows what it hears, what it's doing, and a task count with a timer,
+While it acts, the app window minimizes itself so it doesn't cover what it's working on. A small bar
+at the top of the screen shows what it hears and does, asks before a risky step, and gives its answer,
 and Paraglide's own orange pointer glides to each spot, with a label naming the target, just before
 it clicks. Neither takes focus and clicks go through both. (On GNOME it runs through XWayland: Wayland
 doesn't let a window keep itself on top.)
@@ -183,7 +231,7 @@ and -0.5 when you interrupt it. Repeating a request within 15 s marks the last t
 Paraglide logs every request so it can be measured and improved. **The logs stay on your machine.**
 `~/.local/state/paraglide/logs/<session>/` (on Windows `%LOCALAPPDATA%\paraglide\logs\<session>\`) holds three things: `events.jsonl` (what you said, the
 model's replies, every action and timing), the audio of each request, and the screenshots sent to
-the model. `memory.jsonl` next to it holds the scored requests. Delete either at any time.
+the model. `memory.jsonl` next to it holds the scored requests, and `routines.json` the tasks you saved. Delete either at any time.
 
 Screenshots and your request **are** sent to the model provider you configure (OpenRouter by
 default). Speech-to-text runs locally. See [SECURITY.md](SECURITY.md) for the safety model, and
@@ -193,18 +241,13 @@ for how to report a problem.
 
 ```
 src/            the app
-  main.rs         command line: ui, run, stats and the benchmarks
-  run.rs          the agent: listen, understand, act, check, learn
-  understand.rs   what you said -> commands (one fast model call)
-  stt.rs          local speech-to-text (Whisper on the GPU)
-  desktop.rs      what every platform shares: frames, key names, where local data lives
-  portal.rs       screen capture and input on Linux (xdg-desktop-portal + PipeWire)
-  windows.rs      screen capture, input and microphone on Windows (preview)
-  llm.rs          model providers (OpenRouter, Groq, Cerebras, Gemini, Jev)
-  memory.rs       scored past requests: hints and replay
-  verify.rs       did it really finish? (Jev checks the screen)
-  ui.rs, ui.html  the app window (a web view)
-  bench/          click accuracy, end-to-end latency, routing benchmarks
+  agent/          understands a request and acts on the screen; routines, memory, checks
+  voice/          microphone, voice activity, local speech-to-text, spoken answers
+  platform/       screen, mouse, keys; elements.rs reads named elements on Linux
+  app/            the window, the bar, notes on the screen, settings, doctor, MCP
+  llm.rs          model providers
+  bench/          click accuracy, latency and understanding benchmarks
+android/        the Android app (Kotlin)
 bench/          benchmark data and results (RESULTS.md)
 scripts/        recording and dataset helpers
 assets/         logo and screenshots

@@ -10,6 +10,18 @@ pub(crate) struct Local {
     ctx: whisper_rs::WhisperContext,
     /// Words to bias recognition towards (Whisper's initial prompt), e.g. product names.
     pub(crate) prompt: Option<String>,
+    pub(crate) on_gpu: bool,
+}
+
+/// Room for the model and its working buffers? whisper.cpp aborts the whole program when the
+/// graphics memory runs out (other apps can fill it), so look before loading.
+#[cfg(feature = "gpu")]
+fn gpu_has_room(model_bytes: u64) -> bool {
+    whisper_rs::vulkan::list_devices().first().is_some_and(|d| d.vram.free as u64 > model_bytes + (500 << 20))
+}
+#[cfg(not(feature = "gpu"))]
+fn gpu_has_room(_: u64) -> bool {
+    false
 }
 
 impl Local {
@@ -20,11 +32,13 @@ impl Local {
     }
 
     pub(crate) fn load_with(model: &str, flash_attn: bool) -> Result<Self> {
+        let path = format!("models/ggml-{model}.bin");
+        let on_gpu = gpu_has_room(std::fs::metadata(&path).map_or(0, |m| m.len()));
         let mut params = whisper_rs::WhisperContextParameters::default();
-        params.flash_attn(flash_attn);
-        let ctx = whisper_rs::WhisperContext::new_with_params(&format!("models/ggml-{model}.bin"), params)
+        params.flash_attn(flash_attn).use_gpu(on_gpu);
+        let ctx = whisper_rs::WhisperContext::new_with_params(&path, params)
             .with_context(|| format!("models/ggml-{model}.bin (see README: download the Whisper model)"))?;
-        Ok(Self { ctx, prompt: None })
+        Ok(Self { ctx, prompt: None, on_gpu })
     }
 
     pub(crate) fn transcribe(&self, audio: &[f32]) -> Result<(String, Duration)> {

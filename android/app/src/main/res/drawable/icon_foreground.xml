@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- assets/icon.svg, inside the part of an adaptive icon that is never cut off. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="512" android:viewportHeight="512">
+    <group android:pivotX="256" android:pivotY="256" android:scaleX="0.56" android:scaleY="0.56">
+        <path android:pathData="M86,184L151,268V287M134,156L171,246V300M196,140L213,246V300M256,132V310M316,140L298,246V294M378,156L340,246V300M426,184L361,268V287M192,213V318M234,234V294M277,209V320M319,221V310" android:strokeWidth="12" android:strokeColor="#1E2050" android:strokeLineCap="round" />
+        <path android:fillColor="#FF6B00" android:pathData="M66,184C110,100 180,64 256,64C332,64 402,100 446,184C452,196 440,204 430,194C390,150 330,128 256,128C182,128 122,150 82,194C72,204 60,196 66,184Z" />
+        <path android:fillColor="#1E2050" android:pathData="M232,342V438L256,416L273,454L292,446L275,408L307,405Z" />
+    </group>
+</vector>

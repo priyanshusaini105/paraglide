@@ -1,0 +1,7 @@
+<!doctype html><title>Event signup</title><div id=v></div><script>
+const d={};const v=document.getElementById('v');
+function s1(){v.innerHTML='<h1>Step 1 of 3: who</h1><p><label>Full name <input id=n></label><p><label>Team size <input id=t></label><p><button onclick="d.n=n.value;d.t=t.value;s2()">Next</button>'}
+function s2(){v.innerHTML='<h1>Step 2 of 3: room</h1><p>Rooms: Oak seats 4, Birch seats 8, Cedar seats 20.</p>'+['Oak','Birch','Cedar'].map(r=>`<p><label><input type=radio name=r value=${r}> ${r}</label>`).join('')+'<p id=e></p><p><button onclick="const c=document.querySelector(\'input:checked\');if(!c){e.textContent=\'Pick a room\';return}d.r=c.value;s3()">Next</button>'}
+function s3(){v.innerHTML='<h1>Step 3 of 3: check</h1><p>'+d.n+', '+d.t+' people, '+d.r+'</p><p><label><input type=checkbox id=ok> I agree to the house rules</label><p id=e></p><p><button onclick="if(!ok.checked){e.textContent=\'Agree to the rules first\';return}v.innerHTML=\'<h1>Done</h1><p>RESULT \'+d.n+\'/\'+d.t+\'/\'+d.r+\'</p>\'">Finish</button>'}
+s1()</script>
+<script>new MutationObserver(()=>{const r=document.body.innerText.match(/RESULT.*/);if(r)document.title=r[0]}).observe(document.body,{childList:true,subtree:true,characterData:true})</script>

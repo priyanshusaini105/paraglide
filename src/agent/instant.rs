@@ -208,6 +208,9 @@ pub(crate) fn open_target(what: &str) -> Option<Target> {
     }) {
         return Some(Target::App(id.clone()));
     }
+    if w == "notepad" {
+        return open_target("text editor");
+    }
     // "vs code" -> "Visual Studio Code": every word longer than 2 letters is in the name or id.
     let keys: Vec<&str> = w.split_whitespace().filter(|k| k.len() > 2).collect();
     if keys.is_empty() {

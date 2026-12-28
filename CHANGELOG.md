@@ -1,5 +1,40 @@
 # Changelog
 
+## v0.3.0
+
+**Finishes real tasks**
+- Reads buttons, fields and links by name on Linux instead of guessing positions from a screenshot.
+- Plans, takes notes, compares options, notices when it goes in circles, and looks before it says done.
+- Say or type a change while it works and it changes course.
+- Brings an app that is already open to the front instead of leaving it behind the current window.
+- DeepSeek V4.1 Flash-1214 is the default screen agent; Claude Haiku 5.5 handles pictures and stuck turns.
+
+**Routines**
+- "Save this" keeps the last task as a routine with inputs. It replays without a model, and the agent
+  takes over when a step no longer fits, then repairs the routine.
+
+**Talks back on the screen**
+- New floating bar: one line for what it hears and does, a card for questions, and written answers.
+- Circles things and writes notes beside them: "show me where…", "circle the cheapest one".
+- Quieter window design, dark mode, a Routines page and a Stop button.
+
+**Works with other agents**
+- `paraglide mcp`: run tasks and routines, see the screen, check status, stop.
+
+**Safety**
+- Another program can never approve a risky step. A "no" is kept for the rest of the task.
+- Discarding or overwriting unsaved work asks first, like deleting.
+- Clicking Allow or Skip no longer counts as you taking over the mouse.
+
+**Fixes**
+- The first click and first typed words of a session were lost.
+- Typed keys went nowhere right after the window minimized.
+- Speech moves to the CPU when the graphics memory is nearly full, instead of crashing.
+- `paraglide doctor` says when your browser hides its pages.
+
+**Android (new, untested on a phone)**
+- A voice app that reads and presses the phone's screen, with approvals and routines.
+
 ## v0.2.0
 
 **Faster, without a model**

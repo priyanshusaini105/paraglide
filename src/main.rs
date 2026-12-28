@@ -38,8 +38,10 @@ async fn main() -> Result<()> {
         Some("portal") => platform::linux::selftest(&args[1..]).await,
         Some("accuracy") => accuracy::run(&args[1..]).await,
         Some("latency") => latency::run(&args[1..]).await,
+        Some("elements") => platform::elements::cli(&args[1..]).await,
         Some("run") => agent::run(&args[1..]).await,
         Some("stats") => agent::memory::stats(),
+        Some("mcp") => app::mcp::serve().await,
         Some("doctor") => app::doctor::run().await,
         Some("agent-replay") => agent::agent_replay(&args[1..]).await,
         Some("routing") => routing::run(&args[1..]).await,
@@ -53,7 +55,7 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
-        _ => bail!("usage: paraglide ui [--live] | doctor | run [--live] [--planner vendor:model] [--whisper base|small] | stats | portal [--click X Y] | accuracy vendor:model ... | latency [--stt a,b] [--planner a,b] [--endpoint MS] | split [take.wav] | routing [--llm a,b] [--repeats N] | models vendor"),
+        _ => bail!("usage: paraglide ui [--live] | doctor | mcp | elements [--tap ROLE NAME | --fill NAME TEXT] | run [--live] [--planner vendor:model] [--whisper base|small] | stats | portal [--click X Y] | accuracy vendor:model ... | latency [--stt a,b] [--planner a,b] [--endpoint MS] | split [take.wav] | routing [--llm a,b] [--repeats N] | models vendor"),
     }
 }
 

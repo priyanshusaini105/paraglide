@@ -2,29 +2,28 @@
 <html><head><meta charset="utf-8">
 <!-- Paraglide's own pointer: shown at the spot it is about to click. The tip sits at (20, 20). -->
 <style>
-  html, body { margin: 0; background: transparent; overflow: hidden; font: 600 12.5px/1 Inter, "Segoe UI", "Adwaita Sans", Cantarell, system-ui, sans-serif; }
-  #c { --tip: #E85D04; --dot: #E85D04; transition: opacity .4s; }
+  html, body { margin: 0; background: transparent; overflow: hidden; font: 550 12.5px/1 Inter, "Segoe UI", "Adwaita Sans", Cantarell, system-ui, sans-serif; }
+  #c { --tip: #FF7A1A; --dot: #FF7A1A; transition: opacity .4s; }
   #c.paused { --tip: #D97706; --dot: #F59E0B; }
   #c.done { --dot: #22C55E; }
   #c.error { --dot: #EF4444; animation: shake .4s; }
   #c.gone { opacity: 0; }
-  #c.guide #ring { animation: ring 1.4s ease-out infinite; }
   #c.thinking #tag i { animation: pulse 1s ease-in-out infinite; }
   #c.thinking #arrow { animation: breathe 1.2s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .25; transform: scale(.7); } }
   @keyframes breathe { 50% { opacity: .6; } }
   @keyframes shake { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
   #arrow path { fill: var(--tip); transition: fill .2s; }
-  #arrow { position: absolute; left: 18px; top: 18px; width: 26px; height: 30px; filter: drop-shadow(0 2px 3px rgba(14,16,48,.35)); transform-origin: 2px 2px; transition: transform .12s; }
-  #ring { position: absolute; left: 4px; top: 4px; width: 32px; height: 32px; box-sizing: border-box; border-radius: 50%; border: 2px solid #E85D04; opacity: 0; }
-  #tag { position: absolute; left: 40px; top: 42px; max-width: 240px; display: flex; align-items: center; gap: 6px; padding: 6px 11px 6px 8px; border-radius: 999px;
-         background: #1E2050; color: #fff; white-space: nowrap; box-shadow: 0 4px 14px rgba(14,16,48,.3); }
-  #tag i { width: 7px; height: 7px; border-radius: 50%; background: var(--dot); flex: none; transition: background .2s; }
+  #arrow { position: absolute; left: 18px; top: 18px; width: 26px; height: 30px; filter: drop-shadow(0 2px 3px rgba(0,0,0,.35)); transform-origin: 2px 2px; transition: transform .12s; }
+  #ring { position: absolute; left: 4px; top: 4px; width: 32px; height: 32px; box-sizing: border-box; border-radius: 50%; border: 2px solid #FF7A1A; opacity: 0; }
+  #tag { position: absolute; left: 40px; top: 42px; max-width: 240px; display: flex; align-items: center; gap: 7px; padding: 6px 10px 6px 9px; border-radius: 8px; border: 1px solid rgba(255,255,255,.14);
+         background: #1C1C1E; color: #F2F2F3; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.3); }
+  #tag i { width: 6px; height: 6px; border-radius: 50%; background: var(--dot); flex: none; transition: background .2s; }
   #t { overflow: hidden; text-overflow: ellipsis; }
   .press #arrow { transform: scale(.82); }
   .press #ring { animation: ring .45s ease-out; }
   @keyframes ring { from { opacity: .9; transform: scale(.3); } to { opacity: 0; transform: scale(1.4); } }
-  @media (prefers-reduced-motion: reduce) { #arrow { transition: none; } .press #ring, #c.thinking #arrow, #c.thinking #tag i, #c.error, #c.guide #ring { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { #arrow { transition: none; } .press #ring, #c.thinking #arrow, #c.thinking #tag i, #c.error { animation: none; } }
 </style></head>
 <body>
 <div id="c">
@@ -42,7 +41,6 @@
     c.className = s;
     if (label) document.getElementById('t').textContent = label;
     if (s === 'done' || s === 'error') fade = setTimeout(() => c.classList.add('gone'), 1400);
-    if (s === 'guide') fade = setTimeout(() => c.classList.add('gone'), 10000); // time to follow it
   }
   function at(label, click) {
     state('working', label || 'Paraglide');

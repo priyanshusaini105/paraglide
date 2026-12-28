@@ -398,5 +398,61 @@
   "want": {
    "kind": "look"
   }
+ },
+ {
+  "said": "book a trip to Lisbon in business class",
+  "front": "Trip form - Brave",
+  "want": {
+   "kind": "look",
+   "first": "look"
+  }
+ },
+ {
+  "said": "put the cheapest laptop with 16 GB in the cart",
+  "front": "Laptop shop - Brave",
+  "want": {
+   "kind": "look",
+   "first": "look"
+  }
+ },
+ {
+  "said": "search for the weather in Oslo",
+  "front": "Trip form - Brave",
+  "want": {
+   "search_has": "weather"
+  }
+ },
+ {
+  "said": "go to github dot com",
+  "front": "Laptop shop - Brave",
+  "want": {
+   "open_has": "github.com"
+  }
+ },
+ {
+  "said": "actually make it Porto",
+  "context": "- \"book a trip to Lisbon\": still running",
+  "front": "Trip form - Brave",
+  "want": {
+   "instead": true,
+   "look_has": "porto"
+  }
+ },
+ {
+  "said": "and add a vegetarian meal",
+  "context": "- \"book a trip to Lisbon\": still running",
+  "front": "Trip form - Brave",
+  "want": {
+   "instead": true
+  }
+ },
+ {
+  "said": "turn the volume down",
+  "context": "- \"book a trip to Lisbon\": still running",
+  "front": "Trip form - Brave",
+  "want": {
+   "press": "volumedown",
+   "instead": false
+  }
  }
 ]
