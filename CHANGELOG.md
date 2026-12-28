@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**Android**
+- New screens: one big button to talk, a box to type in, setup one step at a time, and settings of their own.
+- Tap the microphone once and keep talking. While it stays on, only a tap or "yes, do it" approves a risky step.
+- Drag the microphone anywhere; it stays on that side.
+- Switches itself off when a payment or bank app opens, with a Quick Settings switch to turn it on again.
+- MCP both ways: use the tools of other MCP servers, and let an AI app on your computer use the phone.
+
 ## v0.4.0
 
 - **macOS preview:** screen, mouse, keys, microphone, apps, Metal speech and the Mac keychain. Checked live on

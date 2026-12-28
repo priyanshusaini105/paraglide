@@ -17,7 +17,9 @@ import android.os.Looper
 import android.view.Display
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -25,6 +27,9 @@ import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Button
 import android.widget.ImageButton
 import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.text.DateFormat
 import java.util.Date
@@ -39,6 +44,8 @@ class PhoneService : AccessibilityService(), Phone {
         /** The running service, when it is switched on. */
         @Volatile var on: PhoneService? = null
             private set
+        /** For the app's own screen. Here and not in the service: the screen can be there first. */
+        var onStatus: (() -> Unit)? = null
         const val MAX_NODES = 2500
     }
 
@@ -47,6 +54,9 @@ class PhoneService : AccessibilityService(), Phone {
     private lateinit var store: Store
     private lateinit var llm: Llm
     private lateinit var voice: Voice
+    @Volatile private var tools = Tools(emptyList())
+    private var server: McpServer? = null
+    private val pays = HashMap<String, Boolean>()
 
     @Volatile private var agent: Agent? = null
 
@@ -59,24 +69,67 @@ class PhoneService : AccessibilityService(), Phone {
     /** What the main screen shows too. */
     var status = ""
         private set
-    var onStatus: (() -> Unit)? = null
 
     override fun onServiceConnected() {
         store = Store(this)
         llm = Llm { store.key }
-        voice = Voice(this, ::heard, ::show)
+        voice = Voice(this, { store.stayOn }, ::heard, ::hearing, ::drawMic)
+        store.wasOn = true
         showBar()
         on = this
+        settingsChanged()
         onStatus?.invoke()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {} // the screen is read when it's needed
+    /** Another app came in front. The screen itself is read when it's needed. */
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val pkg = event?.packageName?.toString() ?: return
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || pkg == packageName || !store.offForPaying || !pays(pkg)) return
+        Toast.makeText(this, getString(R.string.off_for_paying, label(pkg)), Toast.LENGTH_LONG).show()
+        switchOff()
+    }
+
+    private fun label(pkg: String) = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+
+    private fun pays(pkg: String) = pays.getOrPut(pkg) {
+        val upi = Intent(Intent.ACTION_VIEW, Uri.parse("upi://pay")).setPackage(pkg)
+        // The phone's own parts (keyboard, status bar) have no launcher icon.
+        packageManager.getLaunchIntentForPackage(pkg) != null && isPayApp(pkg, label(pkg), packageManager.queryIntentActivities(upi, 0).isNotEmpty())
+    }
+
+    /** Gives Accessibility up, until the user switches it on again. */
+    fun switchOff() {
+        stop()
+        disableSelf()
+    }
+
+    /** Something was changed on the settings screen. */
+    fun settingsChanged() {
+        tools = Tools(store.servers)
+        if (!store.stayOn) voice.stop()
+        if (!store.mcp) {
+            server?.close()
+            server = null
+        } else if (server == null) {
+            val s = McpServer(store.mcpToken, McpServer.TOOLS, ::fromOutside)
+            // The port may be another app's: say so rather than fail.
+            server = try {
+                s.start(McpServer.PORT)
+                s
+            } catch (e: java.io.IOException) {
+                show(getString(R.string.mcp_no_port, McpServer.PORT))
+                null
+            }
+        }
+    }
     override fun onInterrupt() {}
 
     override fun onDestroy() {
         on = null
+        onStatus?.invoke()
         stop()
-        if (::voice.isInitialized) voice.close()
+        server?.close()
+        server = null
         worker.shutdownNow()
         bar?.let { getSystemService(WindowManager::class.java).removeView(it) }
         super.onDestroy()
@@ -89,17 +142,25 @@ class PhoneService : AccessibilityService(), Phone {
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return
         }
-        voice.listen()
+        voice.toggle()
     }
+
+    /** What the microphone has to say. It never covers a question or what is being done. */
+    private fun hearing(text: String) {
+        if (agent == null && answer == null) show(text)
+    }
+
+    val listening get() = ::voice.isInitialized && voice.on
 
     /** Something you said or typed. The only place requests come from. */
     fun heard(said: String) {
         val busy = agent
         val asked = answer
+        val open = voice.on && store.stayOn
         when {
             said.isBlank() -> {}
-            busy != null && saysStop(said) -> stop()
-            asked != null && saysYes(said) -> asked.complete(true)
+            busy != null && saysStop(said) -> stopWork()
+            asked != null && saysYes(said, open) -> asked.complete(true)
             asked != null && words(said).firstOrNull() == "no" -> asked.complete(false)
             busy != null -> {
                 busy.change(said) // before the answer, so a waiting step sees why it is off
@@ -112,16 +173,21 @@ class PhoneService : AccessibilityService(), Phone {
         }
     }
 
-    private fun start(said: String) {
-        Routine.saveRequest(said)?.let { return save(it) }
+    /** [routine]: that one, with these inputs. [outside]: another program asks, which may not save routines. The end comes back in [ended]. */
+    private fun start(said: String, routine: Pair<Routine, Map<String, String>>? = null, outside: Boolean = false): CompletableFuture<Outcome> {
+        val ended = CompletableFuture<Outcome>()
+        if (!outside) Routine.saveRequest(said)?.let {
+            save(it)
+            return ended
+        }
         val a = Agent(this, DateFormat.getDateInstance(DateFormat.FULL).format(Date()), chat = llm::chat)
         agent = a
-        show(said)
+        show(if (outside) getString(R.string.from_outside, said) else said)
         worker.execute {
             var fixed: Routine? = null
             val out = try {
                 leaveOwnScreen()
-                val found = store.routines.firstNotNullOfOrNull { r -> r.matches(said)?.let { r to it } }
+                val found = routine ?: store.routines.firstNotNullOfOrNull { r -> r.matches(said)?.let { r to it } }
                 if (found == null) a.run(said) else a.replay(said, found.first.stepsWith(found.second)).also { o ->
                     // The model had to finish it: keep the steps that work now.
                     if (o.handedOver && o.how == "done" && !o.changed) fixed = Routine.learn(found.first.name, said, o.steps)?.takeIf { words(it.says) == words(found.first.says) }
@@ -134,8 +200,67 @@ class PhoneService : AccessibilityService(), Phone {
                 agent = null
                 if (out.how == "done" && !out.changed && out.steps.isNotEmpty()) last = out
                 show(out.summary.ifEmpty { getString(R.string.done) })
+                ended.complete(out)
             }
         }
+        return ended
+    }
+
+    // ---- another AI app, over MCP. It can start and stop work; only the user can say yes to a risky step.
+
+    @Volatile private var outside: CompletableFuture<Outcome>? = null
+
+    private fun <T> onMain(f: () -> T): T {
+        val r = CompletableFuture<T>()
+        main.post { runCatching(f).fold(r::complete, r::completeExceptionally) }
+        return try {
+            r.get(10, TimeUnit.SECONDS)
+        } catch (e: java.util.concurrent.ExecutionException) {
+            throw e.cause ?: e
+        }
+    }
+
+    private fun begin(said: String, routine: Pair<Routine, Map<String, String>>?): JSONArray {
+        if (said.isBlank()) throw Failed("there is nothing to do in that")
+        outside = onMain {
+            if (agent != null) throw Failed("Paraglide is busy with something else. Call status, or stop.")
+            start(said, routine, outside = true)
+        }
+        return state(45)
+    }
+
+    private fun state(waitS: Long): JSONArray {
+        val o = try {
+            outside?.get(waitS, TimeUnit.SECONDS)
+        } catch (_: java.util.concurrent.TimeoutException) {
+            null
+        }
+        return McpServer.text(
+            when {
+                answer != null -> "Waiting for the user to answer on the phone. Call status again."
+                agent != null -> "Still working: $status\nCall status again."
+                o != null -> "${o.how}: ${o.summary}\nSteps:\n${o.steps.joinToString("\n")}"
+                else -> "Nothing is running."
+            },
+        )
+    }
+
+    private fun fromOutside(name: String, args: JSONObject): JSONArray = when (name) {
+        "run_task" -> begin(tidy(args.optString("task"), 2000), null)
+        "list_routines" -> McpServer.text(store.routines.joinToString("\n") { "${it.name}: ${it.says} (inputs: ${it.inputs})" }.ifEmpty { "No routines are saved." })
+        "run_routine" -> {
+            val want = args.optString("name")
+            val r = store.routines.firstOrNull { words(it.name) == words(want) } ?: throw Failed("there is no routine called ${tidy(want, 60)}")
+            val given = args.optJSONObject("inputs") ?: JSONObject()
+            begin(r.example, r to r.inputs.mapValues { (k, v) -> tidy(given.optString(k, v), 1000) })
+        }
+        "see_screen" -> McpServer.text(screen().listing()).apply { picture()?.let { put(McpServer.picture(android.util.Base64.encodeToString(it.jpeg, android.util.Base64.NO_WRAP))) } }
+        "status" -> state(20)
+        "stop" -> {
+            onMain { stop() }
+            McpServer.text("Stopped.")
+        }
+        else -> throw Failed("no tool called $name")
     }
 
     val canSave get() = agent == null && last != null
@@ -155,10 +280,16 @@ class PhoneService : AccessibilityService(), Phone {
     }
 
     fun stop() {
+        stopWork()
+        if (::voice.isInitialized) voice.stop()
+    }
+
+    /** The microphone stays as it is. */
+    private fun stopWork() {
         agent?.stop()
         answer?.complete(false)
         if (::llm.isInitialized) llm.cancel()
-        if (::voice.isInitialized) voice.cancel()
+        tools.cancel()
     }
 
     // ---- the bar
@@ -166,9 +297,8 @@ class PhoneService : AccessibilityService(), Phone {
     private fun showBar() {
         val themed = android.view.ContextThemeWrapper(this, R.style.App)
         val v = LayoutInflater.from(themed).inflate(R.layout.bar, android.widget.FrameLayout(themed), false)
-        v.findViewById<ImageButton>(R.id.mic).setOnClickListener { listen() }
         v.findViewById<Button>(R.id.stop).setOnClickListener {
-            stop()
+            stopWork()
             show(getString(R.string.stopping))
         }
         // Not through another app's window drawn on top.
@@ -178,11 +308,83 @@ class PhoneService : AccessibilityService(), Phone {
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT,
         )
-        p.gravity = Gravity.END or Gravity.CENTER_VERTICAL
         p.title = getString(R.string.app_name)
+        place(v, p)
         getSystemService(WindowManager::class.java).addView(v, p)
         bar = v
+        v.findViewById<ImageButton>(R.id.mic).apply {
+            setOnClickListener { listen() }
+            setOnTouchListener(Drag(v, p))
+        }
+        drawMic()
         show("")
+    }
+
+    /** To its side of the screen, where the user left it; the words open towards the middle. */
+    private fun place(v: View, p: WindowManager.LayoutParams) {
+        p.gravity = Gravity.TOP or if (store.barLeft) Gravity.LEFT else Gravity.RIGHT
+        p.x = (8 * resources.displayMetrics.density).toInt()
+        p.y = (store.barDown * getSystemService(WindowManager::class.java).currentWindowMetrics.bounds.height()).toInt()
+        v.layoutDirection = if (store.barLeft) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+    }
+
+    override fun onConfigurationChanged(c: android.content.res.Configuration) {
+        super.onConfigurationChanged(c)
+        // Turned, or light to dark: draw it again.
+        bar?.let { getSystemService(WindowManager::class.java).removeView(it) } ?: return
+        val was = status
+        showBar()
+        show(was)
+    }
+
+    /** The microphone is also the handle: move it and the bar comes along, then goes to the nearest side. */
+    private inner class Drag(private val v: View, private val p: WindowManager.LayoutParams) : View.OnTouchListener {
+        private var x = 0f
+        private var y = 0f
+        private var from = 0 to 0
+        private var moving = false
+
+        override fun onTouch(mic: View, e: MotionEvent): Boolean {
+            val wm = getSystemService(WindowManager::class.java)
+            val screen = wm.currentWindowMetrics.bounds
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    x = e.rawX
+                    y = e.rawY
+                    from = p.x to p.y
+                    moving = false
+                    mic.isPressed = true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val (dx, dy) = e.rawX - x to e.rawY - y
+                    if (!moving && kotlin.math.hypot(dx, dy) < ViewConfiguration.get(mic.context).scaledTouchSlop) return true
+                    moving = true
+                    mic.isPressed = false
+                    p.x = (from.first + if (store.barLeft) dx else -dx).toInt()
+                    p.y = (from.second + dy).toInt().coerceIn(0, maxOf(0, screen.height() - v.height))
+                    wm.updateViewLayout(v, p)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    mic.isPressed = false
+                    if (moving) {
+                        store.barLeft = e.rawX < screen.width() / 2
+                        store.barDown = p.y / screen.height().toFloat()
+                        place(v, p)
+                        wm.updateViewLayout(v, p)
+                    } else if (e.actionMasked == MotionEvent.ACTION_UP) mic.performClick()
+                }
+            }
+            return true
+        }
+    }
+
+    /** Filled while it listens. */
+    private fun drawMic() {
+        bar?.findViewById<ImageButton>(R.id.mic)?.run {
+            isActivated = listening
+            contentDescription = getString(if (listening) R.string.mic_stop else R.string.mic)
+        }
+        onStatus?.invoke()
     }
 
     private fun show(text: String) {
@@ -194,7 +396,8 @@ class PhoneService : AccessibilityService(), Phone {
             }
             v.findViewById<TextView>(R.id.status).text = text
             set(R.id.status, text.isNotEmpty())
-            set(R.id.stop, agent != null)
+            set(R.id.stop, agent != null && !asking) // No ends it too
+            set(R.id.gap, agent != null || asking)
             set(R.id.yes, asking)
             set(R.id.no, asking)
             main.removeCallbacksAndMessages(bar)
@@ -210,10 +413,14 @@ class PhoneService : AccessibilityService(), Phone {
         main.post { if (agent != null && answer == null) show(text) }
     }
 
+    override fun tools() = tools.listing
+    override fun readOnly(tool: String) = tools.readOnly(tool)
+    override fun use(tool: String, args: String) = tools.use(tool, args)
+
     override fun ask(step: String): Boolean {
         val f = CompletableFuture<Boolean>()
         answer = f
-        main.post { show(getString(R.string.ask, step)) }
+        main.post { show(getString(if (listening && store.stayOn) R.string.ask_open else R.string.ask, step)) }
         try {
             for (i in 0 until 5 * 60 * 5) {
                 if (agent?.interrupted == true) return false

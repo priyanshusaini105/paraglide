@@ -25,6 +25,10 @@ Especially interested in:
   with a random token in a file only you can read (`control.json`). It can start and stop tasks, but only
   you can allow a risky step, and countdowns and "don't ask again" don't apply to its requests. Any
   program running as you can read that file, so it is no barrier against malware on your account.
+- **Android over MCP**: off at first. It listens on the phone itself (127.0.0.1) only, wants a random token with every
+  call and refuses web pages. Like on the desktop, it can start and stop tasks, never approve a step. Tokens of servers
+  you connect are kept encrypted and only go to that https address.
+- **Android and payments**: Paraglide gives up Accessibility when a payment or bank app it recognises opens.
 - **Kill switch**: moving the mouse into any screen corner stops the current request.
 - **Limits**: at most 40 model turns, 12 commands per turn and 10 minutes per request; going in circles
   stops it.

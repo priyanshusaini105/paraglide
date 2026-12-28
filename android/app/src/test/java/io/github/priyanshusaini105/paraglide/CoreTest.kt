@@ -86,4 +86,26 @@ class CoreTest {
         assertEquals("tap 1", Llm.answer("""{"choices":[{"message":{"content":"tap 1"}}]}"""))
         assertThrows(java.io.IOException::class.java) { Llm.answer("""{"choices":[{"message":{"content":null}}]}""") }
     }
+
+    @Test fun `tools of connected servers`() {
+        val c = Cmd.Use("notes.add", """{"text": "say "hi" {x}"}""")
+        assertEquals(c to true, parseLine(stepLine(c, risky = true)))
+        assertEquals(Cmd.Use("notes.list", "{}") to false, parseLine("use \"notes.list\""))
+        assertNull(parseLine("use"))
+    }
+
+    @Test fun `a yes when the microphone stays on must be meant`() {
+        assertTrue(saysYes("Yeah"))
+        for (s in listOf("yeah", "yes", "do it", "go ahead")) assertFalse(s, saysYes(s, open = true))
+        assertTrue(saysYes("Yes, do it.", open = true))
+    }
+
+    @Test fun `knows payment apps`() {
+        assertTrue(isPayApp("com.phonepe.app", "PhonePe", true))
+        assertTrue(isPayApp("com.phonepe.app", "PhonePe", false))
+        assertTrue(isPayApp("com.csam.icici.bank.imobile", "iMobile", false))
+        assertTrue(isPayApp("com.snapwork.hdfc", "HDFC Bank", false))
+        assertFalse(isPayApp("com.whatsapp", "WhatsApp", true))
+        assertFalse(isPayApp("com.google.android.deskclock", "Clock", false))
+    }
 }

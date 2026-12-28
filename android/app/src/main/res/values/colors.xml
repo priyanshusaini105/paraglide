@@ -1,6 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The palette of the desktop window, src/app/ui.html. -->
 <resources>
-    <color name="accent">#B34700</color>
+    <bool name="light">true</bool>
+    <color name="accent">#C94F00</color>
+    <color name="bg">#F6F6F7</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="field">#EFEFF1</color>
+    <color name="line">#E2E2E5</color>
+    <color name="text">#19191B</color>
+    <color name="text_2">#56565C</color>
+    <color name="text_3">#6B6B72</color>
+    <color name="on_text">#FFFFFF</color>
     <color name="bar">#F2FFFFFF</color>
     <color name="bar_edge">#33000000</color>
+    <color name="on_accent">#FFFFFF</color>
+    <color name="accent_soft">#FBE3D3</color>
 </resources>

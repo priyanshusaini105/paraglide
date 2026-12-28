@@ -147,4 +147,21 @@ class AgentTest {
         }
         assertEquals("stuck", agent(p, Script("fill 1 \"1234\"")).run("log in").how)
     }
+
+    @Test fun `asks before a tool that changes something, and reads its answer`() {
+        val used = mutableListOf<String>()
+        val asked = mutableListOf<String>()
+        val p = object : Phone by Fake() {
+            override fun tools() = "- notes.search: Finds notes\n- notes.add: Adds one\n"
+            override fun readOnly(tool: String) = tool == "notes.search"
+            override fun use(tool: String, args: String): String = "found 3".also { used += "$tool $args" }
+            override fun ask(step: String): Boolean = false.also { asked += step }
+        }
+        val s = Script("use notes.search {\"q\": \"rent\"}\ndone \"too early\"", "use notes.add {\"t\": \"x\"}")
+        val o = agent(p, s).run("find rent in my notes")
+        assertEquals("refused", o.how)
+        assertEquals(listOf("notes.search {\"q\": \"rent\"}"), used)
+        assertEquals(listOf("use notes.add {\"t\": \"x\"}"), asked)
+        assertTrue("IT ANSWERED: found 3" in s.asked[1].second)
+    }
 }

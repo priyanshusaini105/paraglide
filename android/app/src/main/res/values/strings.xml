@@ -1,24 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Paraglide</string>
-    <string name="tagline">Say what you want done. Paraglide does it on this phone.</string>
     <string name="service_summary">Lets Paraglide do what you ask on this phone</string>
     <string name="service_about">Paraglide reads what is on the screen and taps, types and scrolls for you, only while it works on something you asked for. The text on the screen, and sometimes a picture of it, is sent to the AI model through your own OpenRouter account. Password fields are never read or filled in. It always asks before it sends, buys, calls or deletes.</string>
-    <string name="step_done">✓ %1$s</string>
-    <string name="step_todo">○ %1$s</string>
-    <string name="step_key">1. Add your OpenRouter key</string>
-    <string name="key_about">Make one at openrouter.ai/keys, best with a spending limit. It is kept encrypted on this phone.</string>
+    <string name="key_about">Paraglide thinks with AI models from OpenRouter, on your own account. Make a key at openrouter.ai/keys, best with a spending limit. It is kept encrypted on this phone.</string>
     <string name="key_hint">OpenRouter key</string>
     <string name="save_key">Save key</string>
-    <string name="step_mic">2. Allow the microphone</string>
+    <string name="mic_about">Paraglide listens only after you tap the talk button.</string>
     <string name="allow_mic">Allow microphone</string>
-    <string name="step_access">3. Switch Paraglide on in Accessibility</string>
     <string name="access_help">If Android says the setting is restricted: open Settings, Apps, Paraglide, then the ⋮ menu, and choose “Allow restricted settings”.</string>
     <string name="open_access">Open Accessibility settings</string>
-    <string name="ask_heading">What should it do?</string>
-    <string name="request_hint">Open the clock and set an alarm for 7</string>
+    <string name="request_hint">Type a request</string>
     <string name="go">Do it</string>
-    <string name="speak">Speak</string>
     <string name="mic">Speak to Paraglide</string>
     <string name="stop">Stop</string>
     <string name="yes">Yes, do it</string>
@@ -35,15 +28,57 @@
     <string name="done">Done.</string>
     <string name="locked">Unlock the phone first.</string>
     <string name="routines">Routines</string>
-    <string name="no_routines">When something worked, say “save this”. It then runs again in a moment, without the AI model, also with other names or places in it.</string>
-    <string name="save_routine">Save the last task as a routine</string>
+    <string name="save_routine">Save this as a routine</string>
     <string name="saved">Saved. Say “%1$s” to run it.</string>
     <string name="not_saved">Not saved: %1$s</string>
     <string name="nothing_to_save">Nothing to save yet: do something first, then say “save this”.</string>
-    <string name="routine">%1$s\nSay: %2$s</string>
+    <string name="routine">%1$s\n“%2$s”</string>
     <string name="use">Use</string>
     <string name="use_routine">Use the routine %1$s</string>
     <string name="delete">Delete</string>
     <string name="delete_routine">Delete the routine %1$s</string>
     <string name="delete_sure">Delete the routine “%1$s”?</string>
+    <string name="step">Step %1$d of 3</string>
+    <string name="title_key">Add your OpenRouter key</string>
+    <string name="title_mic">Allow the microphone</string>
+    <string name="title_access">Let Paraglide use the screen</string>
+    <string name="tap_to_talk">Tap to talk</string>
+    <string name="tap_about">Say what you want done on this phone.</string>
+    <string name="listening_about">Say it in your own words. Tap to stop.</string>
+    <string-array name="examples">
+        <item>Set an alarm for 7</item>
+        <item>Search YouTube for lo-fi music</item>
+        <item>Turn on battery saver</item>
+    </string-array>
+    <string name="mic_stop">Stop listening</string>
+    <string name="mic_off">The microphone is off. Tap to talk again.</string>
+    <string name="ask_open">Do this? Tap Yes, or say “yes, do it”.\n%1$s</string>
+    <string name="from_outside">From your computer: %1$s</string>
+    <string name="off_title">Paraglide is off</string>
+    <string name="off_about">Payment apps work now. Tap to turn it on again.</string>
+    <string name="off_for_paying">Paraglide switched itself off so %1$s works.</string>
+    <string name="turn_on">Turn Paraglide on</string>
+    <string name="settings">Settings</string>
+    <string name="back">Back</string>
+    <string name="stay_on">Keep listening</string>
+    <string name="stay_on_about">One tap, then talk as often as you like. It stops when you tap again, after 5 quiet minutes, or when the screen goes dark.</string>
+    <string name="paying">Switch off in payment apps</string>
+    <string name="paying_about">UPI and bank apps may refuse to work while Paraglide has Accessibility. With this it switches itself off when you open one. Turn it on again here or in Quick Settings.</string>
+    <string name="add_tile">Add the switch to Quick Settings</string>
+    <string name="one_tap">Android makes you turn it on again in its settings. To do that with one tap, run this once on a computer with this phone plugged in. It lets Paraglide change protected settings; it uses that only for this switch.</string>
+    <string name="tools">Connected tools (MCP)</string>
+    <string name="tools_about">Give Paraglide the tools of other services, such as your notes or tasks. It asks you before one that changes something.</string>
+    <string name="server_url">https://… address of the MCP server</string>
+    <string name="server_token">Access token, if it needs one</string>
+    <string name="server_add">Connect</string>
+    <string name="server_checking">Connecting…</string>
+    <string name="server_added">Connected %1$s: %2$d tools.</string>
+    <string name="server_row">%1$s\n%2$d tools</string>
+    <string name="server_remove">Remove %1$s</string>
+    <string name="mcp">Use from a computer (MCP)</string>
+    <string name="mcp_about">Lets Claude Code, Cursor or another AI app on your computer see this phone\'s screen and use it, over a USB cable. Risky steps still wait for your Yes on the phone.</string>
+    <string name="mcp_no_port">Port %1$d is taken by another app, so a computer can\'t connect.</string>
+    <string name="copy">Copy</string>
+    <string name="key_new">New key</string>
+    <string name="key_saved">Saved.</string>
 </resources>
