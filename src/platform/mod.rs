@@ -1,5 +1,5 @@
 //! What every platform shares: screen frames, key names (as X keysyms, the Linux portal's own
-//! language; Windows translates them) and where local data lives. `Desktop` is the platform's.
+//! language; Windows and macOS translate them) and where local data lives. `Desktop` is the platform's.
 
 use std::sync::{Arc, Mutex};
 
@@ -16,13 +16,13 @@ pub mod elements;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
-#[cfg(windows)]
-pub mod windows;
+#[cfg(not(target_os = "linux"))]
+pub mod native;
 
 #[cfg(target_os = "linux")]
 pub use self::linux::Desktop;
-#[cfg(windows)]
-pub use self::windows::Desktop;
+#[cfg(not(target_os = "linux"))]
+pub use self::native::Desktop;
 
 /// The newest frame from the stream, as the compositor sent it (4 bytes per pixel).
 pub struct Frame {
@@ -110,8 +110,8 @@ pub fn named_keysym(name: &str) -> Option<i32> {
         "pagedown" | "page_down" => 0xff56,
         "ctrl" | "control" => 0xffe3,
         "shift" => 0xffe1,
-        "alt" => 0xffe9,
-        "super" | "meta" | "win" | "cmd" => 0xffeb,
+        "alt" | "option" | "opt" => 0xffe9,
+        "super" | "meta" | "win" | "cmd" | "command" => 0xffeb,
         // XF86 media keys
         "volumeup" | "volume_up" => 0x1008ff13,
         "volumedown" | "volume_down" => 0x1008ff11,
@@ -123,4 +123,47 @@ pub fn named_keysym(name: &str) -> Option<i32> {
         c if c.chars().count() == 1 => char_keysym(c.chars().next().unwrap()),
         _ => return None,
     })
+}
+
+/// The same shortcut on a Mac. Models and the instant commands speak Linux and Windows ("ctrl+t",
+/// "alt+left"); Macs use Cmd for nearly all of them.
+#[cfg(any(target_os = "macos", test))]
+pub fn mac_combo(keys: &[i32]) -> Vec<i32> {
+    const CTRL: i32 = 0xffe3;
+    const ALT: i32 = 0xffe9;
+    const CMD: i32 = 0xffeb;
+    const SHIFT: i32 = 0xffe1;
+    let Some((&last, mods)) = keys.split_last() else { return vec![] };
+    let has = |m: i32| mods.contains(&m);
+    let sideways = matches!(last, 0xff51 | 0xff53);
+    match last {
+        CMD if mods.is_empty() => return vec![CMD, 0x20],            // the "super" key alone: Spotlight
+        0xffc2 if mods.is_empty() => return vec![CMD, b'r' as i32],  // f5
+        0xffc1 if has(ALT) => return vec![CMD, b'q' as i32],         // alt+f4
+        0x79 if has(CTRL) => return vec![CMD, SHIFT, b'z' as i32],   // ctrl+y
+        0xff50 if has(CTRL) => return vec![CMD, 0xff52],             // ctrl+home
+        0xff57 if has(CTRL) => return vec![CMD, 0xff54],             // ctrl+end
+        _ => {}
+    }
+    let turn = |k: i32| match k {
+        CTRL if sideways || matches!(last, 0xff08 | 0xffff) => ALT, // by word
+        CTRL if !matches!(last, 0xff09 | 0x20 | 0xff1b) => CMD,     // ctrl+tab stays
+        ALT if sideways || last == 0xff09 => CMD,                   // back and forward; switch apps
+        k => k,
+    };
+    mods.iter().map(|&k| turn(k)).chain([last]).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn shortcuts_on_a_mac() {
+        let k = |c: &str| c.split('+').map(|k| super::named_keysym(k).unwrap()).collect::<Vec<_>>();
+        for (said, mac) in [
+            ("ctrl+t", "cmd+t"), ("ctrl+shift+t", "cmd+shift+t"), ("ctrl+tab", "ctrl+tab"), ("alt+left", "cmd+left"), ("ctrl+left", "option+left"),
+            ("alt+f4", "cmd+q"), ("ctrl+y", "cmd+shift+z"), ("super", "cmd+space"), ("f5", "cmd+r"), ("cmd+l", "cmd+l"), ("enter", "enter"),
+        ] {
+            assert_eq!(super::mac_combo(&k(said)), k(mac), "{said}");
+        }
+    }
 }

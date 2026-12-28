@@ -5,7 +5,7 @@ mod agent; // understands requests and acts on the screen
 mod app; // the window, the dock and pointer, settings, doctor
 mod bench; // the measurements behind bench/RESULTS.md
 mod llm; // model providers (OpenAI-compatible)
-mod platform; // screen, mouse and keys: Linux portal, Windows
+mod platform; // screen, mouse and keys: Linux portal, Windows, macOS
 mod voice; // mic, voice activity, Whisper, spoken replies
 
 use std::time::Duration;
@@ -36,6 +36,8 @@ async fn main() -> Result<()> {
     match args.first().map(String::as_str) {
         #[cfg(target_os = "linux")]
         Some("portal") => platform::linux::selftest(&args[1..]).await,
+        #[cfg(target_os = "macos")]
+        Some("native") => platform::native::selftest().await,
         Some("accuracy") => accuracy::run(&args[1..]).await,
         Some("latency") => latency::run(&args[1..]).await,
         Some("elements") => platform::elements::cli(&args[1..]).await,

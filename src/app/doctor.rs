@@ -44,7 +44,7 @@ pub async fn run() -> anyhow::Result<()> {
             Err(e) => line(false, "OpenRouter key", &format!("{e:#}")),
         },
     }
-    line(true, "Speech on GPU", if cfg!(feature = "gpu") { "yes (Vulkan)" } else { "no: this build runs Whisper on the CPU (slower)" });
+    line(true, "Speech on GPU", if cfg!(target_os = "macos") { "yes (Metal)" } else if cfg!(feature = "gpu") { "yes (Vulkan)" } else { "no: this build runs Whisper on the CPU (slower)" });
 
     #[cfg(target_os = "linux")]
     {
@@ -75,12 +75,20 @@ pub async fn run() -> anyhow::Result<()> {
         line(speak, "Spoken replies", if speak { "spd-say or espeak-ng found" } else { "optional: install speech-dispatcher or espeak-ng" });
         line(found("secret-tool"), "Keyring", "optional: secret-tool (libsecret) keeps the key out of files");
     }
-    #[cfg(windows)]
+    #[cfg(target_os = "macos")]
+    {
+        use crate::platform::native::mac;
+        let allow = |what: &str| format!("not allowed: System Settings → Privacy & Security → {what}, for the app you start Paraglide from");
+        for (ok, name, what) in [(mac::sees_screen(), "See the screen", "Screen & System Audio Recording"), (mac::controls(), "Click and type", "Accessibility")] {
+            line(ok, name, &if ok { "allowed".into() } else { allow(what) });
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
     {
         use cpal::traits::{DeviceTrait, HostTrait};
         match cpal::default_host().default_input_device() {
             Some(d) => line(true, "Microphone", &d.description().map(|d| d.name().to_string()).unwrap_or_else(|_| "default".into())),
-            None => line(false, "Microphone", "no microphone found: check Settings → Privacy → Microphone"),
+            None => line(false, "Microphone", "no microphone found: check Privacy → Microphone in the system settings"),
         }
     }
     Ok(())

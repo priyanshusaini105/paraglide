@@ -1027,7 +1027,7 @@ pub async fn run(args: &[String]) -> Result<()> {
         }
     });
     // Mic check: a Bluetooth headset sends zeros for ~1.5 s while it wakes, so allow 3 s.
-    #[cfg(windows)]
+    #[cfg(not(target_os = "linux"))]
     let mic = "default microphone".to_string();
     #[cfg(target_os = "linux")]
     let mic = Command::new("pactl").arg("get-default-source").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
@@ -1621,7 +1621,7 @@ mod tests {
     #[test]
     fn hidden_pages_and_same_apps() {
         let mut s = Screen { window: "Shop - Brave".into(), ..Default::default() };
-        assert!(cfg!(windows) || hides_its_pages(&s));
+        assert!(cfg!(not(target_os = "linux")) || hides_its_pages(&s));
         s.page = true; // a short page is still a page
         assert!(!hides_its_pages(&s));
         assert!(elements::same_app("gnome-text-editor", "Text Editor") && elements::same_app("Brave Browser", "brave"));

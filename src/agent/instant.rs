@@ -99,7 +99,7 @@ pub(crate) fn keysyms(combo: &str) -> Option<Vec<i32>> {
 
 pub(crate) enum Target {
     Url(String),
-    App(String), // desktop file id for gtk-launch; on Windows the Start menu shortcut's path
+    App(String), // desktop file id for gtk-launch; on Windows the Start menu shortcut's path; on a Mac the .app's
 }
 
 /// Open a URL or start an app, without waiting for it.
@@ -108,6 +108,10 @@ pub(crate) fn launch(t: &Target) -> Result<()> {
     let mut c = match t {
         Target::Url(u) => Command::new("xdg-open").arg(u).spawn()?,
         Target::App(id) => Command::new("gtk-launch").arg(id).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?,
+    };
+    #[cfg(target_os = "macos")]
+    let mut c = match t {
+        Target::Url(what) | Target::App(what) => Command::new("open").arg(what).spawn()?,
     };
     // No shell, so a URL's & stays part of the URL.
     #[cfg(windows)]
@@ -150,6 +154,36 @@ pub(crate) fn apps() -> &'static [(String, String)] {
 #[cfg(windows)]
 pub(crate) fn default_browser() -> Option<(String, String)> {
     None
+}
+
+/// Installed apps as (path of the .app, lowercase name), read once.
+#[cfg(target_os = "macos")]
+pub(crate) fn apps() -> &'static [(String, String)] {
+    static APPS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    APPS.get_or_init(|| {
+        let home = format!("{}/Applications", std::env::var("HOME").unwrap_or_default());
+        let dirs = [&home, "/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", "/System/Cryptexes/App/System/Applications"];
+        let mut out = vec![("/System/Library/CoreServices/Finder.app".to_string(), "finder".to_string())];
+        for p in dirs.iter().filter_map(|d| std::fs::read_dir(d).ok()).flat_map(|d| d.flatten()).map(|e| e.path()) {
+            if p.extension().is_some_and(|x| x == "app") {
+                out.push((p.to_string_lossy().to_string(), p.file_stem().unwrap_or_default().to_string_lossy().to_lowercase()));
+            }
+        }
+        out
+    })
+}
+
+/// The default web browser as (path, name): the app registered for https, or Safari.
+#[cfg(target_os = "macos")]
+pub(crate) fn default_browser() -> Option<(String, String)> {
+    let plist = format!("{}/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist", std::env::var("HOME").ok()?);
+    let out = Command::new("plutil").args(["-extract", "LSHandlers", "json", "-o", "-", &plist]).output().ok()?;
+    let handlers: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    let id = handlers.as_array().into_iter().flatten().find(|h| h["LSHandlerURLScheme"] == "https").and_then(|h| h["LSHandlerRoleAll"].as_str()).unwrap_or("com.apple.safari").to_lowercase();
+    // com.google.chrome is Google Chrome, com.brave.browser is Brave Browser: the app whose name shares a word with its id.
+    let parts: Vec<&str> = id.split('.').skip(1).collect();
+    let score = |name: &str| name.split_whitespace().filter(|w| parts.contains(w)).count();
+    apps().iter().filter(|(_, n)| score(n) > 0).max_by_key(|(_, n)| (score(n), std::cmp::Reverse(n.len()))).cloned()
 }
 
 /// Installed apps as (desktop file id, lowercase name), read once.
@@ -207,6 +241,12 @@ pub(crate) fn open_target(what: &str) -> Option<Target> {
         name == w || id == w || id.ends_with(&format!(".{w}"))
     }) {
         return Some(Target::App(id.clone()));
+    }
+    #[cfg(target_os = "macos")]
+    match w {
+        "notepad" | "text editor" => return open_target("textedit"),
+        "files" | "file manager" => return open_target("finder"),
+        _ => {}
     }
     if w == "notepad" {
         return open_target("text editor");
