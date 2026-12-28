@@ -35,9 +35,15 @@ futures-util = "0.3"
 # The accessibility tree (AT-SPI): already here through ashpd.
 zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 # Screen frames, pointer and keys, microphone.
 xcap = "0.10.1"
 enigo = "0.6.1"
 cpal = "0.18.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Apple's own GPU interface. Build with --no-default-features: Macs have no Vulkan.
+whisper-rs = { version = "0.16.0", features = ["metal"] }
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse"] }

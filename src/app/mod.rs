@@ -64,14 +64,22 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
 
     let icon = image::load_from_memory(ICON_PNG)?.to_rgba8();
     let (w, h) = icon.dimensions();
-    let window = WindowBuilder::new()
+    let builder = WindowBuilder::new()
         .with_title("Paraglide")
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(LogicalSize::new(760.0, 520.0))
         .with_maximized(true)
-        .with_decorations(false) // the page draws its own title bar and window buttons
-        .with_window_icon(Icon::from_rgba(icon.into_raw(), w, h).ok())
-        .build(&event_loop)?;
+        .with_window_icon(Icon::from_rgba(icon.into_raw(), w, h).ok());
+    // The page draws its own title bar and window buttons. A Mac window without decorations can't be
+    // minimized, so there it keeps an invisible title bar.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.with_decorations(false);
+    #[cfg(target_os = "macos")]
+    let builder = {
+        use tao::platform::macos::WindowBuilderExtMacOS;
+        builder.with_titlebar_transparent(true).with_title_hidden(true).with_titlebar_buttons_hidden(true).with_fullsize_content_view(true)
+    };
+    let window = builder.build(&event_loop)?;
 
     // See-through windows over everything: they never take focus, and clicks go through them.
     let overlay = |title: &str, size: LogicalSize<f64>| {
@@ -79,7 +87,7 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
         use tao::platform::unix::WindowBuilderExtUnix;
         #[cfg(windows)]
         use tao::platform::windows::WindowBuilderExtWindows;
-        let w = WindowBuilder::new()
+        let b = WindowBuilder::new()
             .with_title(title)
             .with_inner_size(size)
             .with_resizable(false)
@@ -88,9 +96,12 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
             .with_focused(false)
             .with_focusable(false)
             .with_visible(false)
-            .with_skip_taskbar(true)
-            .with_transparent(true)
-            .build(&event_loop)?;
+            .with_transparent(true);
+        #[cfg(not(target_os = "macos"))]
+        let b = b.with_skip_taskbar(true);
+        #[cfg(target_os = "macos")]
+        let b = tao::platform::macos::WindowBuilderExtMacOS::with_has_shadow(b, false);
+        let w = b.build(&event_loop)?;
         // As docks they may cover the panels, and are never next in line for the focus: when the main
         // window minimized, GNOME gave it to one of these, which refuses it, and typed keys went nowhere.
         #[cfg(target_os = "linux")]
@@ -106,7 +117,7 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
     // answers. Top center, below GNOME's top bar. Room for its tallest card; the rest stays see-through.
     const BAR_W: f64 = 500.0;
     let hud = overlay("Paraglide overlay", LogicalSize::new(BAR_W, 290.0))?;
-    let top = if cfg!(target_os = "linux") { 32.0 } else { 6.0 };
+    let top = if cfg!(target_os = "linux") { 32.0 } else if cfg!(target_os = "macos") { 40.0 } else { 6.0 }; // below the panel or menu bar
     let hud_at = PhysicalPosition::new(at.x as f64 + (area.width as f64 - BAR_W * scale) / 2.0, at.y as f64 + top * scale);
     hud.set_outer_position(hud_at);
     // What it writes on the screen: rings and notes. Paraglide's own pointer: where it is about to click.
@@ -210,6 +221,8 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
             // The agent is about to work on the desktop: out of the way, overlay on.
             Event::UserEvent(v) if v["event"] == "__hide" => {
                 window.set_minimized(true);
+                #[cfg(target_os = "macos")]
+                std::thread::spawn(crate::platform::native::mac::yield_front);
                 hud.set_visible(true);
                 hud.set_outer_position(hud_at); // a window manager may only place it once it shows
                 hud.set_always_on_top(true);

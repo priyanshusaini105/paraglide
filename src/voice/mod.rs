@@ -60,7 +60,7 @@ impl Listener {
                     .spawn()
                     .context("pw-record (PipeWire) is needed for the microphone")?,
             ),
-            #[cfg(windows)]
+            #[cfg(not(target_os = "linux"))]
             Err(_) => None,
         };
         let (child, mut out): (Option<Child>, Box<dyn Read + Send>) = match cmd {
@@ -68,9 +68,9 @@ impl Listener {
                 let o = c.stdout.take().unwrap();
                 (Some(c), Box::new(o))
             }
-            #[cfg(windows)]
-            None => (None, Box::new(crate::platform::windows::mic()?)),
-            #[cfg(not(windows))]
+            #[cfg(not(target_os = "linux"))]
+            None => (None, Box::new(crate::platform::native::mic()?)),
+            #[cfg(target_os = "linux")]
             None => unreachable!(),
         };
         let signal = Arc::new(AtomicBool::new(false));
@@ -160,7 +160,7 @@ pub(crate) fn unix_ms() -> u64 {
 pub(crate) static SPEAKING: AtomicBool = AtomicBool::new(false);
 
 /// Speak a reply aloud, on this computer, when PARAGLIDE_SPEAK=1. Linux: spd-say or espeak-ng;
-/// Windows: the built-in speech synthesizer.
+/// macOS: say; Windows: the built-in speech synthesizer.
 pub(crate) fn speak(text: &str) {
     if !crate::app::settings::speak() || text.trim().is_empty() {
         return;
@@ -170,6 +170,8 @@ pub(crate) fn speak(text: &str) {
         SPEAKING.store(true, Ordering::Relaxed);
         #[cfg(target_os = "linux")]
         let r = Command::new("spd-say").args(["--wait", "--", &text]).status().or_else(|_| Command::new("espeak-ng").arg("--").arg(&text).status());
+        #[cfg(target_os = "macos")]
+        let r = Command::new("say").args(["--", &text]).status();
         #[cfg(windows)]
         let r = {
             use std::os::windows::process::CommandExt;

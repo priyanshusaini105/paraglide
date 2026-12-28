@@ -1,5 +1,5 @@
-//! Windows: screen frames from xcap, pointer and keys through SendInput (enigo).
-//! Preview: built by CI, not yet tried on a real Windows desktop.
+//! Windows and macOS: screen frames from xcap, pointer and keys through enigo, the microphone through cpal.
+//! Preview: built and smoke-tested by CI, not yet tried by a person on a real desktop.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -11,7 +11,7 @@ use crate::platform::{Click, Cursor, Frame, Latest};
 
 pub struct Desktop {
     input: Mutex<Enigo>,
-    /// Screen size in the coordinates the pointer uses (scaled by Windows display scaling).
+    /// Screen size in the coordinates the pointer uses (scaled by the display scaling).
     pub logical: (i32, i32),
     pub latest: Latest,
     pub frames: Arc<Mutex<u64>>,
@@ -22,16 +22,88 @@ pub struct Desktop {
     esc_twice: Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// Is this key down right now, whichever app is in front?
+#[cfg(windows)]
+fn is_down(key: u16) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    unsafe { GetAsyncKeyState(key as i32) as u16 & 0x8000 != 0 }
+}
+#[cfg(windows)]
+const ESC: u16 = windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+/// Right Ctrl.
+#[cfg(windows)]
+const TALK: u16 = windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_RCONTROL;
+
+#[cfg(target_os = "macos")]
+fn is_down(key: u16) -> bool {
+    unsafe { mac::CGEventSourceKeyState(0, key) } // 0: this login session
+}
+#[cfg(target_os = "macos")]
+const ESC: u16 = 0x35;
+/// Right Option: MacBooks have no Right Ctrl.
+#[cfg(target_os = "macos")]
+const TALK: u16 = 0x3D;
+
+#[cfg(target_os = "macos")]
+pub mod mac {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        pub fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
+        fn CGPreflightScreenCaptureAccess() -> bool;
+        fn CGRequestScreenCaptureAccess() -> bool;
+    }
+    #[link(name = "ApplicationServices", kind = "framework")]
+    unsafe extern "C" {
+        fn AXIsProcessTrusted() -> bool;
+    }
+
+    /// May we see the screen? Without this, macOS hands out pictures of the wallpaper only.
+    pub fn sees_screen() -> bool {
+        unsafe { CGPreflightScreenCaptureAccess() }
+    }
+    /// Shows macOS's question (the first time) and adds us to the list in System Settings.
+    pub fn ask_for_screen() -> bool {
+        unsafe { CGRequestScreenCaptureAccess() }
+    }
+    /// May we click and type?
+    pub fn controls() -> bool {
+        unsafe { AXIsProcessTrusted() }
+    }
+
+    /// Our window minimized, but macOS keeps us as the active app and typed keys go nowhere: bring
+    /// forward the app right behind us.
+    pub fn yield_front() {
+        // lsappinfo lists the apps front to back, as ASN:0x0-0x1b01b-"Safari": ASN:...
+        let out = |args: &[&str]| std::process::Command::new("lsappinfo").args(args).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+        let list = out(&["visibleProcessList"]);
+        let Some(asn) = behind_us(&list) else { return };
+        // "CFBundleIdentifier"="com.apple.Safari"
+        let id = out(&["info", "-only", "bundleid", asn]);
+        if let Some(id) = id.rsplit('=').next().map(|s| s.trim().trim_matches('"')).filter(|s| s.contains('.')) {
+            let _ = std::process::Command::new("open").args(["-b", id]).status();
+        }
+    }
+
+    fn behind_us(list: &str) -> Option<&str> {
+        list.split_whitespace().find(|a| a.starts_with("ASN:") && !a.to_lowercase().contains("paraglide")).map(|a| a.split("-\"").next().unwrap_or(a).trim_end_matches(':'))
+    }
+
+    #[test]
+    fn the_app_behind_us() {
+        assert_eq!(behind_us("ASN:0x0-0x2a02a-\"paraglide\": ASN:0x0-0x1b01b-\"Safari\": "), Some("ASN:0x0-0x1b01b"));
+        assert_eq!(behind_us(""), None);
+    }
+}
+
 /// Watch for Esc pressed twice within a second, anywhere.
 fn watch_esc() -> Arc<std::sync::atomic::AtomicBool> {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
     let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let f = flag.clone();
     std::thread::spawn(move || {
         let (mut down, mut last) = (false, None::<Instant>);
         loop {
             std::thread::sleep(Duration::from_millis(25));
-            let now_down = unsafe { GetAsyncKeyState(VK_ESCAPE as i32) } as u16 & 0x8000 != 0;
+            let now_down = is_down(ESC);
             if now_down && !down {
                 if last.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
                     f.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -53,17 +125,28 @@ fn primary() -> Result<xcap::Monitor> {
 }
 
 impl Desktop {
-    /// Push-to-talk: `held` follows the Right Ctrl key.
+    /// Push-to-talk: `held` follows Right Ctrl (Right Option on a Mac).
     pub fn watch_talk_key(held: &'static std::sync::atomic::AtomicBool) {
-        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_RCONTROL};
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_millis(20));
-            let down = unsafe { GetAsyncKeyState(VK_RCONTROL as i32) } as u16 & 0x8000 != 0;
-            held.store(down, std::sync::atomic::Ordering::Relaxed);
+            held.store(is_down(TALK), std::sync::atomic::Ordering::Relaxed);
         });
     }
 
     pub async fn start() -> Result<Self> {
+        #[cfg(target_os = "macos")]
+        {
+            let mut missing = Vec::new();
+            if !mac::sees_screen() && !mac::ask_for_screen() {
+                missing.push("Screen & System Audio Recording");
+            }
+            if Enigo::new(&Settings::default()).is_err() {
+                missing.push("Accessibility"); // macOS has just asked for it too
+            }
+            if !missing.is_empty() {
+                bail!("macOS doesn't let Paraglide work yet. In System Settings → Privacy & Security, allow the app you start it from (Terminal, for example) under: {}. Then start Paraglide again", missing.join(" and "));
+            }
+        }
         let input = Enigo::new(&Settings::default()).map_err(|e| anyhow!("input: {e}"))?;
         let logical = input.main_display()?;
         let cursor: Cursor = Arc::new(Mutex::new(input.location().ok()));
@@ -134,7 +217,9 @@ impl Desktop {
 
     /// A key combination given as X keysyms (`ctrl+l`): press in order, release in reverse.
     pub async fn press(&self, keysyms: &[i32]) -> Result<()> {
-        let keys: Vec<Key> = keysyms.iter().map(|&k| key(k).with_context(|| format!("key {k:#x} isn't supported on Windows yet"))).collect::<Result<_>>()?;
+        #[cfg(target_os = "macos")]
+        let keysyms = &crate::platform::mac_combo(keysyms)[..];
+        let keys: Vec<Key> = keysyms.iter().map(|&k| key(k).with_context(|| format!("key {k:#x} isn't supported here yet"))).collect::<Result<_>>()?;
         let mut e = self.input.lock().unwrap();
         for k in &keys {
             e.key(*k, Direction::Press)?;
@@ -201,7 +286,7 @@ impl Desktop {
     }
 }
 
-/// X keysym (see `desktop::named_keysym`) to the Windows key.
+/// X keysym (see `platform::named_keysym`) to this system's key.
 fn key(k: i32) -> Option<Key> {
     const F: [Key; 12] = [Key::F1, Key::F2, Key::F3, Key::F4, Key::F5, Key::F6, Key::F7, Key::F8, Key::F9, Key::F10, Key::F11, Key::F12];
     Some(match k {
@@ -230,7 +315,15 @@ fn key(k: i32) -> Option<Key> {
         0x1008ff17 => Key::MediaNextTrack,
         0x1008ff16 => Key::MediaPrevTrack,
         0xffbe..=0xffc9 => F[(k - 0xffbe) as usize],
+        #[cfg(windows)]
         0x21..=0x7e => Key::Unicode((k as u8 as char).to_ascii_lowercase()),
+        // enigo looks characters up through a macOS call that crashes off the main thread, so give it key codes.
+        // ponytail: where the keys sit on a US keyboard; other layouts need the layout read on the main thread.
+        #[cfg(target_os = "macos")]
+        0x21..=0x7e => Key::Other(match (k as u8).to_ascii_lowercase() {
+            c if b"asdfhgzxcv".contains(&c) => b"asdfhgzxcv".iter().position(|&x| x == c)? as u32,
+            c => 11 + b"bqweryt123465=97-80]ou[ip\0lj'k;\\,/nm.".iter().position(|&x| x == c)? as u32,
+        }),
         _ => return None,
     })
 }
@@ -284,4 +377,36 @@ pub fn mic() -> Result<std::io::PipeReader> {
     });
     ok_rx.recv()??;
     Ok(reader)
+}
+
+/// `paraglide native`: a live check of the screen, pointer and keys (CI runs it on a Mac). It types into
+/// a text editor opened for it, copies the text and compares: shortcuts, typing and focus in one.
+#[cfg(target_os = "macos")]
+pub async fn selftest() -> Result<()> {
+    let run = |cmd: &str, args: &[&str]| std::process::Command::new(cmd).args(args).output();
+    let combo = |c: &str| c.split('+').map(|k| crate::platform::named_keysym(k).unwrap()).collect::<Vec<_>>();
+    let pause = |ms| tokio::time::sleep(Duration::from_millis(ms));
+    let d = Desktop::start().await?;
+    d.wait_frame(Duration::from_secs(5)).await?;
+    let size = d.latest.lock().unwrap().as_ref().map(|f| (f.width, f.height));
+    println!("screen: {size:?} pixels, pointer space {:?}", d.logical);
+    d.click(200.0, 300.0, Click::Left).await?;
+    pause(150).await;
+    let at = d.input.lock().unwrap().location()?;
+    anyhow::ensure!((at.0 - 200).abs() <= 1 && (at.1 - 300).abs() <= 1, "the pointer is at {at:?}, not 200,300");
+    println!("pointer: ok");
+    std::fs::write("/tmp/paraglide-check.txt", "")?;
+    run("open", &["-a", "TextEdit", "/tmp/paraglide-check.txt"])?;
+    pause(4000).await;
+    let text = "Hello, Mac: 19 × 6 = 114";
+    d.type_text(text).await?;
+    pause(500).await;
+    d.press(&combo("ctrl+a")).await?;
+    pause(200).await;
+    d.press(&combo("ctrl+c")).await?;
+    pause(500).await;
+    let got = String::from_utf8_lossy(&run("pbpaste", &[])?.stdout).to_string();
+    anyhow::ensure!(got == text, "typed {text:?}, copied {got:?}");
+    println!("typing, ctrl+a and ctrl+c (as Cmd): ok");
+    Ok(())
 }

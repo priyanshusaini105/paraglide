@@ -530,13 +530,13 @@ setInterval(() => {
   document.querySelectorAll('.cd').forEach((el) => { if (el.textContent !== left) el.textContent = left; });
 }, 200);
 
-const TALK_KEY = navigator.userAgent.includes('Windows') ? 'Right Ctrl' : 'Ctrl+Space';
+const TALK_KEY = navigator.userAgent.includes('Windows') ? 'Right Ctrl' : navigator.userAgent.includes('Mac') ? 'Right Option' : 'Ctrl+Space';
 document.querySelectorAll('.talkKey').forEach((el) => { el.textContent = TALK_KEY; });
 
 function showKeyState() {
   const k = $('kState'); if (!S.settings) return;
   const p = $('kProv'), name = p.options[p.selectedIndex].text, set = (S.settings.keys || {})[p.value];
-  const where = navigator.userAgent.includes('Windows') ? 'your Windows user settings' : 'your system keyring';
+  const where = navigator.userAgent.includes('Windows') ? 'your Windows user settings' : navigator.userAgent.includes('Mac') ? 'your Mac keychain' : 'your system keyring';
   $('kRemove').hidden = set !== 'saved';
   k.className = set ? 'ok' : '';
   k.textContent = set === 'env' ? `Using the ${name} key from .env or your environment. One you save here is used instead.`

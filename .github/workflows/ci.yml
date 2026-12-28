@@ -27,3 +27,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --release --no-default-features
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # No Vulkan on a Mac: Whisper uses Metal there without the gpu feature.
+      - run: cargo test --release --no-default-features
+      - run: cargo build --release --no-default-features
+      # The runner has a desktop: really look at it, click, type and open an app. No API key needed.
+      - name: Live check
+        run: bench/tasks/mac.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-live-check
+          path: target/live

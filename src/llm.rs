@@ -119,7 +119,14 @@ fn from_keyring(vendor: &str) -> Option<String> {
     (o.status.success() && !k.is_empty()).then_some(k)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+fn from_keyring(vendor: &str) -> Option<String> {
+    let o = std::process::Command::new("security").args(["find-generic-password", "-s", "paraglide", "-a", vendor, "-w"]).output().ok()?;
+    let k = String::from_utf8(o.stdout).ok()?.trim().to_string();
+    (o.status.success() && !k.is_empty()).then_some(k)
+}
+
+#[cfg(windows)]
 fn from_keyring(_: &str) -> Option<String> {
     None
 }
@@ -149,6 +156,16 @@ pub fn store_key(vendor: &str, key: &str) -> Result<()> {
         c.stdin.take().context("secret-tool stdin")?.write_all(key.as_bytes())?; // the key never goes on a command line
         anyhow::ensure!(c.wait()?.success(), "the system keyring did not take it (is it unlocked?)");
     }
+    #[cfg(target_os = "macos")]
+    {
+        use std::io::Write;
+        anyhow::ensure!(!key.contains(['"', '\\']), "it has a quote or a backslash in it");
+        // `security -i` reads its commands from stdin, so the key never goes on a command line.
+        let mut c = std::process::Command::new("security").arg("-i").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn()?;
+        c.stdin.take().context("security stdin")?.write_all(format!("add-generic-password -U -s paraglide -a {vendor} -w \"{key}\"\n").as_bytes())?;
+        c.wait()?;
+        anyhow::ensure!(from_keyring(vendor).as_deref() == Some(key), "the Mac keychain did not take it (is it unlocked?)");
+    }
     #[cfg(windows)]
     setx(vendor, key)?;
     Ok(())
@@ -160,6 +177,11 @@ pub fn forget_key(vendor: &str) -> Result<()> {
     {
         let ok = std::process::Command::new("secret-tool").args(["clear", "service", "paraglide", "provider", vendor]).status().context("secret-tool")?.success();
         anyhow::ensure!(ok || from_keyring(vendor).is_none(), "the system keyring did not remove it (is it unlocked?)");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("security").args(["delete-generic-password", "-s", "paraglide", "-a", vendor]).output()?;
+        anyhow::ensure!(from_keyring(vendor).is_none(), "the Mac keychain did not remove it (is it unlocked?)");
     }
     #[cfg(windows)]
     setx(vendor, "")?; // an empty one counts as none
@@ -447,6 +469,20 @@ pub fn parse_point(text: &str) -> Option<(f64, f64)> {
 
 #[cfg(test)]
 mod tests {
+    /// In the real keychain, so only on CI's Mac.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn keychain_keeps_and_forgets() {
+        if std::env::var("CI").is_err() {
+            return;
+        }
+        super::store_key("groq", "made-up-key-1").unwrap();
+        super::store_key("groq", "made-up-key-2").unwrap(); // replaces
+        assert_eq!(super::from_keyring("groq").as_deref(), Some("made-up-key-2"));
+        super::forget_key("groq").unwrap();
+        assert_eq!(super::from_keyring("groq"), None);
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn a_key_saved_in_settings_beats_env() {

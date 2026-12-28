@@ -15,13 +15,13 @@ pub(crate) struct Local {
 
 /// Room for the model and its working buffers? whisper.cpp aborts the whole program when the
 /// graphics memory runs out (other apps can fill it), so look before loading.
-#[cfg(feature = "gpu")]
+#[cfg(all(feature = "gpu", not(target_os = "macos")))]
 fn gpu_has_room(model_bytes: u64) -> bool {
     whisper_rs::vulkan::list_devices().first().is_some_and(|d| d.vram.free as u64 > model_bytes + (500 << 20))
 }
-#[cfg(not(feature = "gpu"))]
+#[cfg(any(not(feature = "gpu"), target_os = "macos"))]
 fn gpu_has_room(_: u64) -> bool {
-    false
+    cfg!(target_os = "macos") // Metal shares the main memory
 }
 
 impl Local {

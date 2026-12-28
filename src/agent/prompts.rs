@@ -24,7 +24,7 @@ pub(crate) fn system_prompt(coords: Coords, w: u32, h: u32, browser: &str, liste
         Coords::Pixels => format!("X Y are pixel coordinates in the {w}x{h} screenshot, origin top-left"),
         Coords::Norm1000 => "X Y are on a 0-1000 grid: 0 0 is the top-left corner, 1000 1000 the bottom-right".into(),
     };
-    let os = if cfg!(windows) { "Windows" } else { "Linux desktop (GNOME)" };
+    let os = if cfg!(windows) { "Windows" } else if cfg!(target_os = "macos") { "macOS (shortcuts use cmd: cmd+l, cmd+t)" } else { "Linux desktop (GNOME)" };
     let sees = match (listed, picture) {
         (true, true) => "a numbered list of what is in the window in front, and a screenshot of the screen now",
         (true, false) => "a numbered list of what is in the window in front now, and the text on it",
