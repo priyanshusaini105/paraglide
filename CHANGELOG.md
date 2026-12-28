@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.4.0
 
 - **macOS preview:** screen, mouse, keys, microphone, apps, Metal speech and the Mac keychain. Checked live on
   CI's Mac, not yet by voice on a real one.
